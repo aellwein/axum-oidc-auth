@@ -8,7 +8,8 @@ name: Release
 #   package    builds the crate and signs it (GPG and Sigstore)
 #   publish    publishes the crate to crates.io
 #   release    creates the GitHub release as a draft, with the signed crate attached
-#   provenance adds SLSA provenance for the crate to the release
+#   provenance creates the SLSA provenance for the crate, and attach_provenance adds it to the
+#              release
 #
 # The release stays a draft. Publish it by hand after you have looked at the assets.
 #
@@ -301,12 +302,19 @@ jobs:
           gh release view "${VERSION}" > /dev/null 2>&1 || gh release create "${VERSION}" --verify-tag --draft --title "${VERSION}" --notes-file notes.md
           gh release upload "${VERSION}" "dist/${CRATE}-${VERSION}.crate" "dist/${CRATE}-${VERSION}.crate.asc" "dist/${CRATE}-${VERSION}.crate.sigstore.json" --clobber
 
-  # SLSA provenance for the crate, uploaded to the release as an *.intoto.jsonl asset.
+  # SLSA provenance for the crate, as a workflow artifact (an *.intoto.jsonl file).
   # Pinned by commit SHA (v2.1.0). The generator is compiled from source because a
   # downloaded generator is looked up by tag, which a SHA pin does not provide.
+  #
+  # The generator must not upload to the release itself (upload-assets). It looks the release
+  # up by its tag, and GitHub does not find a draft release by tag. So it would create a second,
+  # public release that has only the provenance, next to the draft. The attach_provenance job
+  # adds the file to the draft instead.
   provenance:
     name: provenance
     needs: [check_tag, package, release]
+    # The generator's own jobs ask for contents: write, and a called workflow cannot have more
+    # permissions than its caller, even if it does not use them with upload-assets: false.
     permissions:
       actions: read
       contents: write
@@ -314,6 +322,27 @@ jobs:
     uses: slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@f7dd8c54c2067bafc12ca7a55595d5ee9b75204a # v2.1.0
     with:
       base64-subjects: ${{ needs.package.outputs.hashes }}
-      upload-assets: true
-      upload-tag-name: ${{ needs.check_tag.outputs.version }}
+      upload-assets: false
       compile-generator: true
+
+  # Adds the provenance to the draft GitHub release, which is the only release of the tag.
+  attach_provenance:
+    name: attach provenance
+    needs: [check_tag, provenance]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download the provenance
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.provenance.outputs.provenance-name }}
+          path: provenance
+
+      # The release is addressed by its tag, which also finds a draft. There is no checkout, so
+      # the repository is named explicitly.
+      - name: Attach the provenance to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check_tag.outputs.version }}
+        run: gh release upload "${VERSION}" provenance/* --clobber --repo "${GITHUB_REPOSITORY}"
