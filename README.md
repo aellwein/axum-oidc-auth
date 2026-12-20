@@ -2,6 +2,7 @@
 
 [![Crates.io](https://img.shields.io/crates/v/axum-oidc-auth.svg)](https://crates.io/crates/axum-oidc-auth)
 [![Documentation](https://docs.rs/axum-oidc-auth/badge.svg)](https://docs.rs/axum-oidc-auth)
+[![codecov](https://codecov.io/gh/aellwein/axum-oidc-auth/graph/badge.svg?token=oMsLz7f3UJ)](https://codecov.io/gh/aellwein/axum-oidc-auth)
 [![License](https://img.shields.io/crates/l/axum-oidc-auth.svg)](LICENSE)
 
 A configurable OIDC (OpenID Connect) authentication layer for [Axum](https://github.com/tokio-rs/axum) web applications. This crate provides JWT token validation with intelligent caching for optimal performance and supports pluggable cache backends.
