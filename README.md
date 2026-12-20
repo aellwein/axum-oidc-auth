@@ -288,3 +288,11 @@ impl AuthenticationConfigProvider for GoogleConfig {
 }
 ```
 </details>
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Security problems are reported privately, see [SECURITY.md](SECURITY.md). Changes between releases are listed in [CHANGELOG.md](CHANGELOG.md).
+
+## License
+
+Apache-2.0, see [LICENSE](LICENSE).
