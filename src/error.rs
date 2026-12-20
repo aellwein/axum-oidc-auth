@@ -6,21 +6,41 @@ use axum_core::{
 };
 use reqwest::StatusCode;
 
-/// Errors that can occur during OIDC authentication
+/// Errors that can occur during OIDC authentication.
+///
+/// The error is turned into an HTTP response with [`IntoResponse`]. What the client sees is
+/// deliberately short and never contains the reason in the variant, which is meant for logs.
+///
+/// | Variant                                                       | Status | `WWW-Authenticate`            |
+/// |---------------------------------------------------------------|--------|-------------------------------|
+/// | [`MissingToken`](Self::MissingToken)                          | 401    | `Bearer`                      |
+/// | [`InvalidToken`](Self::InvalidToken), [`ValidationError`](Self::ValidationError), [`MissingKid`](Self::MissingKid) | 401 | `Bearer error="invalid_token"` |
+/// | [`ConfigurationError`](Self::ConfigurationError), [`JwksError`](Self::JwksError), [`CacheError`](Self::CacheError) | 500 | none |
 #[derive(Debug, thiserror::Error)]
 pub enum OidcError {
+    /// The token cannot be used: it is malformed, or it names a signing key that the provider
+    /// does not publish. The text is for logs.
     #[error("Invalid JWT token: {0}")]
     InvalidToken(String),
+    /// The `Authorization` header is missing, or it is not a `Bearer` credential.
     #[error("Missing authorization header")]
     MissingToken,
+    /// The token header has no `kid`, so no signing key can be selected.
     #[error("JWT header missing 'kid' field")]
     MissingKid,
+    /// The layer is misconfigured, or the provider's configuration cannot be used. Examples are
+    /// a missing audience, an issuer that does not match the provider URL, and a discovery
+    /// document that cannot be fetched. This is a server error, not a failed login.
     #[error("OIDC configuration error: {0}")]
     ConfigurationError(String),
+    /// The provider's signing keys could not be fetched.
     #[error("JWKS fetch error: {0}")]
     JwksError(String),
+    /// The token is well formed, but it is not acceptable: the signature, the algorithm, the issuer,
+    /// the audience or a time claim is wrong.
     #[error("Token validation error: {0}")]
     ValidationError(String),
+    /// A value in the cache cannot be read back. This points at a faulty cache backend.
     #[error("Cache error: {0}")]
     CacheError(String),
 }

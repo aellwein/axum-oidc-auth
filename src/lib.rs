@@ -11,10 +11,30 @@
 //! - **Pluggable Cache Backends**: Implement custom cache strategies (Redis, database, etc.)
 //! - **Configurable TTL**: Control cache lifetimes for different data types
 //! - **Proper Error Handling**: Comprehensive error types with appropriate HTTP responses
+//! - **Browser login** (cargo feature `login`): authorization code flow with PKCE and encrypted
+//!   session cookies, see the `login` module
+//!
+//! # Cargo features
+//!
+//! | Feature | Default | What it adds                                                          |
+//! |---------|---------|-----------------------------------------------------------------------|
+//! | `login` | off     | The `login` module: `OidcLoginLayer`, `Session` and `LoginConfig`.    |
+//!
+//! # What a token has to satisfy
+//!
+//! The layer accepts a token only if all of this holds, and every check is on by default:
+//!
+//! - the signature verifies with a key from the provider's JWKS, and the algorithm is an
+//!   asymmetric one (RSA, RSA-PSS, ECDSA or EdDSA),
+//! - the issuer is the provider's issuer (bound to the provider URL, see
+//!   [`validation::resolve_expected_issuer`]),
+//! - the audience is one that [`AuthenticationConfigProvider::get_expected_audience`] names,
+//! - `exp` has not passed and `nbf` has,
+//! - the provider is reached over HTTPS (loopback hosts excepted).
 //!
 //! # Quick Start
 //!
-//! ```rust,ignore
+//! ```rust
 //! use axum_oidc_auth::{OidcAuthenticationLayer, AuthenticationConfigProvider, Claims};
 //! use std::time::Duration;
 //!
@@ -40,6 +60,7 @@
 //! ```
 
 #![forbid(unsafe_code)]
+#![warn(missing_docs)]
 
 use axum_core::{
     extract::FromRequestParts,

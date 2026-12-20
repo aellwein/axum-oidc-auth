@@ -54,6 +54,9 @@ pub fn check_url_is_secure(url: &str) -> Result<(), String> {
     }
 }
 
+/// Returns whether `host` is `localhost` or a loopback IP address, with or without the brackets
+/// of an IPv6 literal. A name that merely starts with it, such as `localhost.evil.example`, is
+/// not loopback.
 fn is_loopback_host(host: Option<&str>) -> bool {
     let Some(host) = host else {
         return false;
@@ -106,6 +109,10 @@ pub async fn post_form_limited<T: DeserializeOwned>(
     read_json_limited(response, max_bytes).await
 }
 
+/// Checks the status of `response` and parses its body as JSON, reading at most `max_bytes`.
+///
+/// The body is read in chunks, so a response that is larger than announced, or that announces
+/// nothing, is cut off as soon as it exceeds the limit instead of being held in memory.
 async fn read_json_limited<T: DeserializeOwned>(
     mut response: reqwest::Response,
     max_bytes: usize,

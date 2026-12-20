@@ -15,6 +15,22 @@ pub use memory::InMemoryCache;
 ///
 /// This trait allows users to implement custom caching strategies,
 /// such as Redis, database, or custom in-memory implementations.
+///
+/// The cache holds three kinds of values, each under a key from this module: the discovery
+/// document, the individual signing keys, and the claims of tokens that were validated.
+///
+/// # Implementing it
+///
+/// - [`get`](Self::get) must never return an entry whose time to live has passed. A validated
+///   token that is served after it expired would be accepted without a check.
+/// - [`set`](Self::set) may drop an entry, for example when the cache is full. That only costs
+///   a cache miss.
+/// - The methods are called on the request path, so they must not block for long.
+/// - The values contain the claims of validated tokens. Treat them like the tokens
+///   themselves: do not log them, and protect a shared backend such as Redis accordingly.
+///   The keys are SHA-256 digests, so they do not reveal the token.
+///
+/// [`InMemoryCache`] is the default implementation.
 pub trait JwksCache: Send + Sync {
     /// Retrieves a cached value by key.
     /// Returns `None` if the key doesn't exist or has expired.
@@ -33,6 +49,7 @@ fn hash_field(hasher: &mut Sha256, field: &str) {
     hasher.update(field.as_bytes());
 }
 
+/// Encodes `bytes` as lowercase hexadecimal.
 fn to_hex(bytes: &[u8]) -> String {
     bytes
         .iter()

@@ -12,6 +12,22 @@ use crate::{config::DEFAULT_TOKEN_TTL, error::OidcError};
 /// The header must be `Bearer <token>` (RFC 6750, section 2.1): the scheme name is matched
 /// case-insensitively, followed by spaces and a token without whitespace. Anything else,
 /// including a repeated scheme such as `Bearer Bearer <token>`, is treated as a missing token.
+///
+/// # Example
+///
+/// ```
+/// use axum_core::{body::Body, extract::Request};
+/// use axum_oidc_auth::token::extract_bearer_token;
+///
+/// let request = Request::builder()
+///     .header("authorization", "bearer abc.def.ghi")
+///     .body(Body::empty())
+///     .unwrap();
+/// assert_eq!(extract_bearer_token(&request).unwrap(), "abc.def.ghi");
+///
+/// let request = Request::builder().body(Body::empty()).unwrap();
+/// assert!(extract_bearer_token(&request).is_err());
+/// ```
 pub fn extract_bearer_token(req: &Request) -> Result<String, OidcError> {
     let value = req
         .headers()
@@ -31,11 +47,12 @@ pub fn extract_bearer_token(req: &Request) -> Result<String, OidcError> {
     }
 }
 
-/// Extracts the expiration time from a JWT token's claims.
+/// Reads the remaining lifetime of a JWT from its `exp` claim.
 ///
-/// This function decodes the JWT payload (without signature verification)
-/// to extract the `exp` claim and calculate the remaining time until expiration.
-/// Returns a default duration if extraction fails or the token is already expired.
+/// The payload is decoded **without verifying the signature**, so the result is only good for
+/// sizing a cache entry, never for deciding whether a token is valid. A token whose lifetime
+/// cannot be read gets [`DEFAULT_TOKEN_TTL`], and a token that already expired gets zero. The
+/// layer additionally caps the result with `get_token_cache_max_ttl`.
 pub fn extract_token_ttl(token: &str) -> Duration {
     // Decode without verification to extract the exp claim
     let parts: Vec<&str> = token.split('.').collect();
