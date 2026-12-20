@@ -112,6 +112,15 @@ pub struct OidcConfiguration {
     pub jwks_uri: String,
     /// Issuer identifier for the provider.
     pub issuer: String,
+    /// Where the browser is sent to log in. Used by the login flow.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub authorization_endpoint: Option<String>,
+    /// Where an authorization code is exchanged for tokens. Used by the login flow.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_endpoint: Option<String>,
+    /// Where the browser is sent to end the provider session. Used by the login flow.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_session_endpoint: Option<String>,
 }
 
 #[cfg(test)]

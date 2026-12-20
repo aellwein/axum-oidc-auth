@@ -248,6 +248,9 @@ mod tests {
         OidcConfiguration {
             jwks_uri: "https://example.com/jwks".to_string(),
             issuer: issuer.to_string(),
+            authorization_endpoint: None,
+            token_endpoint: None,
+            end_session_endpoint: None,
         }
     }
 

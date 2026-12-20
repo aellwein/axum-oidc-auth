@@ -1,0 +1,70 @@
+//! Browser login with `OpenID Connect`.
+//!
+//! This module is behind the `login` cargo feature. It adds the part that a web application
+//! with users needs and that the bearer token layer ([`OidcAuthenticationLayer`]) does not
+//! have: sending the browser to the provider, completing the login, keeping a session and
+//! logging out.
+//!
+//! # How it works
+//!
+//! * The login uses the authorization code flow with PKCE (`S256`), a `state` and a `nonce`.
+//! * The ID token is validated like any other token of this crate: signature against the
+//!   provider's keys, algorithm allow-list, issuer, audience (the client ID), `exp` and
+//!   `nbf`. On top of that the nonce must match the login, and with several audiences the
+//!   authorized party must be this client.
+//! * The session is stateless. The claims of the ID token go into a cookie that is
+//!   encrypted and authenticated with AES-256-GCM. The cookie is `HttpOnly`, `SameSite=Lax`
+//!   and, when the redirect URI uses HTTPS, `Secure` with the `__Host-` prefix.
+//! * Only paths of the application are accepted as places to return to after the login.
+//!
+//! # Limits
+//!
+//! * A stateless session cannot be revoked before it ends. Keep
+//!   [`LoginConfig::with_session_max_age`] short.
+//! * Access and refresh tokens are not kept, and the session is not refreshed. After it
+//!   ends, the user logs in again, which is silent as long as the provider session lasts.
+//! * Logging out ends the session of this application and, if the provider announces an
+//!   end session endpoint, the session at the provider. Logout by `GET` can be triggered by
+//!   any site, which at most logs the user out.
+//!
+//! # Example
+//!
+//! ```rust,ignore
+//! use axum::{Router, routing::get};
+//! use axum_oidc_auth::login::{LoginConfig, OidcLoginLayer, Session};
+//!
+//! #[derive(Clone, serde::Serialize, serde::Deserialize)]
+//! struct User {
+//!     sub: String,
+//!     email: Option<String>,
+//! }
+//!
+//! async fn me(session: Session<User>) -> String {
+//!     session.claims.email.unwrap_or(session.claims.sub)
+//! }
+//!
+//! let config = LoginConfig::new(
+//!     "https://idp.example/realms/main",
+//!     "my-client",
+//!     "https://app.example/auth/callback",
+//!     std::env::var("SESSION_SECRET")?, // at least 32 random bytes
+//! )?
+//! .with_client_secret(std::env::var("CLIENT_SECRET")?);
+//!
+//! let app = Router::new()
+//!     .route("/me", get(me))
+//!     .layer(OidcLoginLayer::<User>::new(config));
+//! ```
+//!
+//! [`OidcAuthenticationLayer`]: crate::OidcAuthenticationLayer
+
+mod config;
+mod cookie;
+mod crypto;
+mod flow;
+mod layer;
+mod session;
+
+pub use config::{ClientAuth, LoginConfig};
+pub use layer::{OidcLoginLayer, OidcLoginService};
+pub use session::{LoginRejection, OptionalSession, Session};
