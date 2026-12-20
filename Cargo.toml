@@ -1,13 +1,12 @@
 [package]
-name = "axum-oidc-layer"
-version = "0.2.0"
+name = "axum-oidc-auth"
+version = "0.1.0"
 edition = "2024"
-description = "A high-performance, configurable OIDC authentication layer for Axum web applications"
+description = "OpenID Connect for Axum: bearer token validation and browser login with PKCE and encrypted sessions"
 license = "Apache-2.0"
-authors = ["Andreas Diepenbrock"]
-repository = "https://github.com/adiepenbrock/axum-oidc-layer"
-homepage = "https://github.com/adiepenbrock/axum-oidc-layer"
-documentation = "https://docs.rs/axum-oidc-layer"
+authors = ["Andreas Diepenbrock", "Alex Ellwein"]
+repository = "https://github.com/aellwein/axum-oidc-auth"
+documentation = "https://docs.rs/axum-oidc-auth"
 readme = "README.md"
 keywords = ["axum", "oidc", "jwt", "authentication", "middleware"]
 categories = ["web-programming", "authentication"]
