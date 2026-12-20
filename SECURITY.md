@@ -9,7 +9,7 @@ Only the latest released version receives security fixes.
 Please do not open a public issue for security problems.
 
 Report vulnerabilities privately through GitHub's
-[private vulnerability reporting](https://github.com/aellwein/axum-oidc-layer/security/advisories/new).
+[private vulnerability reporting](https://github.com/aellwein/axum-oidc-auth/security/advisories/new).
 
 Include:
 

@@ -1,10 +1,14 @@
-# Axum OIDC Layer
+# Axum OIDC Auth
 
-[![Crates.io](https://img.shields.io/crates/v/axum-oidc-layer.svg)](https://crates.io/crates/axum-oidc-layer)
-[![Documentation](https://docs.rs/axum-oidc-layer/badge.svg)](https://docs.rs/axum-oidc-layer)
-[![License](https://img.shields.io/crates/l/axum-oidc-layer.svg)](LICENSE)
+[![Crates.io](https://img.shields.io/crates/v/axum-oidc-auth.svg)](https://crates.io/crates/axum-oidc-auth)
+[![Documentation](https://docs.rs/axum-oidc-auth/badge.svg)](https://docs.rs/axum-oidc-auth)
+[![License](https://img.shields.io/crates/l/axum-oidc-auth.svg)](LICENSE)
 
-A high-performance, configurable OIDC (OpenID Connect) authentication layer for [Axum](https://github.com/tokio-rs/axum) web applications. This crate provides JWT token validation with intelligent caching for optimal performance and supports pluggable cache backends.
+A configurable OIDC (OpenID Connect) authentication layer for [Axum](https://github.com/tokio-rs/axum) web applications. This crate provides JWT token validation with intelligent caching for optimal performance and supports pluggable cache backends.
+
+> This crate is a maintained fork of [`axum-oidc-layer`](https://github.com/adiepenbrock/axum-oidc-layer)
+> by Andreas Diepenbrock. It keeps the bearer token layer and adds the fixes of a security
+> review and a browser login flow. Thanks to the original author.
 
 ## Features
 
@@ -26,7 +30,7 @@ Add to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-axum-oidc-layer = "0.2"
+axum-oidc-auth = "0.1"
 axum = "0.8"
 tokio = { version = "1.0", features = ["full"] }
 ```
@@ -35,7 +39,7 @@ tokio = { version = "1.0", features = ["full"] }
 
 ```rust
 use axum::{routing::get, Router};
-use axum_oidc_layer::{OidcAuthenticationLayer, AuthenticationConfigProvider, Claims};
+use axum_oidc_auth::{OidcAuthenticationLayer, AuthenticationConfigProvider, Claims};
 use std::time::Duration;
 
 #[derive(Clone)]
@@ -105,7 +109,7 @@ let layer = OidcAuthenticationLayer::<AppConfig, CustomClaims>::new(config);
 Implement your own cache (e.g., Redis):
 
 ```rust
-use axum_oidc_layer::{JwksCache, OidcAuthenticationLayer};
+use axum_oidc_auth::{JwksCache, OidcAuthenticationLayer};
 use std::time::Duration;
 
 struct RedisCache {
