@@ -42,6 +42,19 @@ Doctests are not part of the report. New code should come with tests that cover 
 3. Open a pull request against `main` and describe what changed and why. If it has more than one commit, list them.
 4. All checks must pass before it is merged: `build` (format, clippy, tests and documentation), `coverage`, the Codecov statuses and CodeQL.
 
+## Releasing
+
+Releases are made by the maintainers. A release is a version tag, and the [release workflow](.github/workflows/release.yml) does the rest.
+
+1. Open a pull request that sets `version` in `Cargo.toml` and adds the entry `## <version> - <date>` to [CHANGELOG.md](CHANGELOG.md), with the date of the release. Merge it.
+2. Create a signed, annotated tag on the merge commit on `main`, named exactly like the version, for example `git tag -s 0.1.0 -m "0.1.0"`, and push it.
+3. The workflow refuses the release unless the tag is SemVer, matches `Cargo.toml` and the changelog, is on `main`, and has a signature that GitHub verifies. Then it runs the checks, signs the crate, publishes it to crates.io and creates a **draft** GitHub release. The draft has the crate, its GPG and Sigstore signatures, the SLSA provenance and the notes from the changelog.
+4. Check the draft and publish it.
+
+The workflow needs the repository secrets `CARGO_REGISTRY_TOKEN` (a crates.io token that may publish this crate), `GPG_PRIVATE_KEY` and `GPG_PASSPHRASE`. The token is only read by the job in the `crates-io` environment, where a manual approval can be required.
+
+A version on crates.io cannot be deleted, only yanked, so check the pull request of step 1 carefully. If a job after the publication fails, run the workflow again: publishing is skipped when the version is already on crates.io.
+
 ## Licensing
 
 By contributing, you agree that your contribution is licensed under the [Apache License 2.0](LICENSE), as section 5 of that license provides.
