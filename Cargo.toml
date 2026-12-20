@@ -31,6 +31,7 @@ thiserror = "=2.0.21"
 tower = { version = "=0.5.3", features = ["futures-util"] }
 
 [dev-dependencies]
+aws-lc-rs = "=1.20.0"
 http-body-util = "=0.1.5"
 tokio = { version = "=1.54.2", features = ["rt", "macros"] }
 

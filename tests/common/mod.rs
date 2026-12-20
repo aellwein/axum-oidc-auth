@@ -1,0 +1,265 @@
+//! Test support shared by the integration tests: a mock OpenID provider.
+//!
+//! The provider serves a discovery document, a JWKS and a token endpoint on a loopback port.
+//! Its signing keys are generated when it starts, so no private key is committed. Each test
+//! binary uses a different part of it.
+#![allow(dead_code)]
+
+use std::{
+    io::{Read, Write},
+    net::{TcpListener, TcpStream},
+    sync::{Arc, Mutex},
+    thread,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use aws_lc_rs::{
+    rand::SystemRandom,
+    signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair},
+};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use jsonwebtoken::{Algorithm, EncodingKey, Header};
+use sha2::{Digest, Sha256};
+
+/// The client ID that the provider issues ID tokens for by default.
+pub const CLIENT_ID: &str = "notes";
+/// The authorization code that the token endpoint accepts.
+pub const CODE: &str = "the-code";
+/// The `kid` of the published signing key.
+pub const KID: &str = "k1";
+
+/// What the tests can change about the provider's behaviour, and what it recorded.
+#[derive(Default)]
+pub struct IdpState {
+    pub nonce: String,
+    pub challenge: String,
+    pub nonce_override: Option<String>,
+    pub audience: Option<String>,
+    pub sign_with_other_key: bool,
+    /// Head and body of every request to the token endpoint.
+    pub token_requests: Vec<String>,
+    /// The path of every request the provider received.
+    pub requests: Vec<String>,
+}
+
+pub struct Idp {
+    pub base: String,
+    pub state: Arc<Mutex<IdpState>>,
+    signing_key: Arc<Vec<u8>>,
+    other_signing_key: Arc<Vec<u8>>,
+}
+
+pub fn url_encode_b64(bytes: &[u8]) -> String {
+    URL_SAFE_NO_PAD.encode(bytes)
+}
+
+/// Generates an ES256 key. Returns the PKCS#8 private key and the uncompressed public point.
+pub fn generate_key() -> (Vec<u8>, Vec<u8>) {
+    let pkcs8 =
+        EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &SystemRandom::new())
+            .expect("key generation");
+    let pair = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, pkcs8.as_ref())
+        .expect("key parsing");
+    (pkcs8.as_ref().to_vec(), pair.public_key().as_ref().to_vec())
+}
+
+pub fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+}
+
+fn read_request(stream: &mut TcpStream) -> (String, String, String) {
+    let mut data = Vec::new();
+    let mut chunk = [0u8; 4096];
+    let head_end = loop {
+        let read = stream.read(&mut chunk).unwrap();
+        assert!(read > 0, "connection closed early");
+        data.extend_from_slice(&chunk[..read]);
+        if let Some(position) = data.windows(4).position(|window| window == b"\r\n\r\n") {
+            break position + 4;
+        }
+    };
+    let head = String::from_utf8_lossy(&data[..head_end]).to_string();
+    let length = head
+        .lines()
+        .find_map(|line| {
+            line.to_ascii_lowercase()
+                .strip_prefix("content-length:")
+                .map(|value| value.trim().parse::<usize>().unwrap())
+        })
+        .unwrap_or(0);
+    while data.len() < head_end + length {
+        let read = stream.read(&mut chunk).unwrap();
+        data.extend_from_slice(&chunk[..read]);
+    }
+    let body = String::from_utf8_lossy(&data[head_end..head_end + length]).to_string();
+    let path = head.split_whitespace().nth(1).unwrap_or("/").to_string();
+    (head, path, body)
+}
+
+fn respond(stream: &mut TcpStream, status: &str, body: &str) {
+    write!(
+        stream,
+        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+    .unwrap();
+}
+
+impl Idp {
+    /// Starts a provider on a free loopback port. It runs until the test process ends.
+    pub fn start() -> Idp {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let (signing_key, public_key) = generate_key();
+        let (other_signing_key, _) = generate_key();
+        let jwks = serde_json::json!({"keys": [{
+            "kty": "EC", "crv": "P-256", "kid": KID, "use": "sig", "alg": "ES256",
+            "x": url_encode_b64(&public_key[1..33]),
+            "y": url_encode_b64(&public_key[33..65]),
+        }]})
+        .to_string();
+        let discovery = serde_json::json!({
+            "issuer": base,
+            "authorization_endpoint": format!("{base}/authorize"),
+            "token_endpoint": format!("{base}/token"),
+            "end_session_endpoint": format!("{base}/logout"),
+            "jwks_uri": format!("{base}/jwks"),
+        })
+        .to_string();
+
+        let idp = Idp {
+            base: base.clone(),
+            state: Arc::new(Mutex::new(IdpState::default())),
+            signing_key: Arc::new(signing_key),
+            other_signing_key: Arc::new(other_signing_key),
+        };
+
+        let shared = Arc::clone(&idp.state);
+        let signer = (
+            Arc::clone(&idp.signing_key),
+            Arc::clone(&idp.other_signing_key),
+        );
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let (head, path, body) = read_request(&mut stream);
+                shared.lock().unwrap().requests.push(path.clone());
+                match path.as_str() {
+                    "/.well-known/openid-configuration" => {
+                        respond(&mut stream, "200 OK", &discovery);
+                    }
+                    "/jwks" => respond(&mut stream, "200 OK", &jwks),
+                    "/token" => {
+                        let mut state = shared.lock().unwrap();
+                        state.token_requests.push(format!("{head}{body}"));
+                        let form: Vec<(String, String)> =
+                            reqwest::Url::parse(&format!("http://x/?{body}"))
+                                .unwrap()
+                                .query_pairs()
+                                .map(|(k, v)| (k.into_owned(), v.into_owned()))
+                                .collect();
+                        let get = |key: &str| {
+                            form.iter()
+                                .find(|(k, _)| k == key)
+                                .map(|(_, v)| v.as_str())
+                                .unwrap_or_default()
+                        };
+                        let verifier_matches =
+                            url_encode_b64(&Sha256::digest(get("code_verifier")))
+                                == state.challenge;
+                        if get("grant_type") != "authorization_code"
+                            || get("code") != CODE
+                            || !verifier_matches
+                        {
+                            respond(
+                                &mut stream,
+                                "400 Bad Request",
+                                r#"{"error":"invalid_grant"}"#,
+                            );
+                            continue;
+                        }
+                        let claims = serde_json::json!({
+                            "iss": base,
+                            "sub": "user-1",
+                            "aud": state.audience.clone().unwrap_or_else(|| CLIENT_ID.to_string()),
+                            "email": "user@example.com",
+                            "nonce": state.nonce_override.clone().unwrap_or_else(|| state.nonce.clone()),
+                            "iat": now(),
+                            "exp": now() + 300,
+                        });
+                        let key = if state.sign_with_other_key {
+                            &signer.1
+                        } else {
+                            &signer.0
+                        };
+                        let id_token = sign_es256(key, &claims);
+                        let body = serde_json::json!({
+                            "id_token": id_token,
+                            "access_token": "access",
+                            "token_type": "Bearer",
+                        })
+                        .to_string();
+                        respond(&mut stream, "200 OK", &body);
+                    }
+                    _ => respond(&mut stream, "404 Not Found", "{}"),
+                }
+            }
+        });
+
+        idp
+    }
+
+    /// How often the provider received a request for `path`.
+    pub fn requests_to(&self, path: &str) -> usize {
+        self.state
+            .lock()
+            .unwrap()
+            .requests
+            .iter()
+            .filter(|requested| requested.as_str() == path)
+            .count()
+    }
+
+    /// Claims of a valid token from this provider for `audience`. The tests change what they
+    /// want to break.
+    pub fn claims(&self, audience: &str) -> serde_json::Value {
+        serde_json::json!({
+            "iss": self.base,
+            "sub": "user-1",
+            "aud": audience,
+            "iat": now(),
+            "exp": now() + 300,
+        })
+    }
+
+    /// Signs `claims` with the published key.
+    pub fn sign(&self, claims: &serde_json::Value) -> String {
+        sign_es256(&self.signing_key, claims)
+    }
+
+    /// Signs `claims` with a key that the provider does not publish, under the published `kid`.
+    pub fn sign_with_unpublished_key(&self, claims: &serde_json::Value) -> String {
+        sign_es256(&self.other_signing_key, claims)
+    }
+
+    /// Signs `claims` with the published key under another `kid`.
+    pub fn sign_with_kid(&self, kid: Option<&str>, claims: &serde_json::Value) -> String {
+        let mut header = Header::new(Algorithm::ES256);
+        header.kid = kid.map(str::to_string);
+        jsonwebtoken::encode(
+            &header,
+            claims,
+            &EncodingKey::from_ec_der(&self.signing_key),
+        )
+        .unwrap()
+    }
+}
+
+fn sign_es256(key: &[u8], claims: &serde_json::Value) -> String {
+    let mut header = Header::new(Algorithm::ES256);
+    header.kid = Some(KID.to_string());
+    jsonwebtoken::encode(&header, claims, &EncodingKey::from_ec_der(key)).unwrap()
+}
