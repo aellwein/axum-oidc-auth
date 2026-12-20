@@ -11,6 +11,12 @@ readme = "README.md"
 keywords = ["axum", "oidc", "jwt", "authentication", "middleware"]
 categories = ["web-programming", "authentication"]
 rust-version = "1.88.0"
+# The CI configuration is of no use to users of the crate.
+exclude = [".github/"]
+
+[package.metadata.docs.rs]
+# Document the optional login module on docs.rs.
+all-features = true
 
 [features]
 default = []
