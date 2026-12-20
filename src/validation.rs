@@ -22,11 +22,7 @@ static JWKS_REFRESH_LOCK: Mutex<()> = Mutex::new(());
 /// Returns `true` for the first caller in each `cooldown` window and `false` for everyone
 /// else. The claim is recorded before the download starts, so a slow or failing provider
 /// is not hit again until the cooldown has passed.
-fn try_claim_jwks_refresh(
-    cache: &Arc<dyn JwksCache>,
-    jwks_uri: &str,
-    cooldown: Duration,
-) -> bool {
+fn try_claim_jwks_refresh(cache: &Arc<dyn JwksCache>, jwks_uri: &str, cooldown: Duration) -> bool {
     let _guard = JWKS_REFRESH_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -57,11 +53,12 @@ pub async fn get_oidc_config(
     config: &(impl AuthenticationConfigProvider + Send + Sync),
 ) -> Result<OidcConfiguration, OidcError> {
     let config_cache_key = ConfigCacheKey::from_url(config_url);
-    
+
     // Try cache first
     if let Some(cached_config) = cache.get(config_cache_key.as_str()) {
-        return serde_json::from_str(&cached_config)
-            .map_err(|e| OidcError::CacheError(format!("Failed to deserialize cached config: {e}")));
+        return serde_json::from_str(&cached_config).map_err(|e| {
+            OidcError::CacheError(format!("Failed to deserialize cached config: {e}"))
+        });
     }
 
     // Cache miss - fetch from remote
@@ -71,7 +68,11 @@ pub async fn get_oidc_config(
 
     // Cache the result
     if let Ok(serialized) = serde_json::to_string(&config_doc) {
-        cache.set(config_cache_key.as_str(), serialized, config.get_config_cache_ttl());
+        cache.set(
+            config_cache_key.as_str(),
+            serialized,
+            config.get_config_cache_ttl(),
+        );
     }
 
     Ok(config_doc)
@@ -106,16 +107,14 @@ pub async fn validate_and_cache_token<T>(
 where
     T: DeserializeOwned + serde::Serialize + Clone + Send + Sync + 'static,
 {
-    let token_cache_key = TokenCacheKey::from_token_with_context(
-        token,
-        expected_issuer,
-        expected_audience,
-    );
-    
+    let token_cache_key =
+        TokenCacheKey::from_token_with_context(token, expected_issuer, expected_audience);
+
     // Check token cache first
     if let Some(cached_claims) = cache.get(token_cache_key.as_str()) {
-        return serde_json::from_str(&cached_claims)
-            .map_err(|e| OidcError::CacheError(format!("Failed to deserialize cached token: {e}")));
+        return serde_json::from_str(&cached_claims).map_err(|e| {
+            OidcError::CacheError(format!("Failed to deserialize cached token: {e}"))
+        });
     }
 
     // Extract kid from token header
@@ -141,14 +140,9 @@ where
     };
 
     // Validate token with JWK
-    let validated_claims = validate_token_with_jwk::<T>(
-        token,
-        &jwk,
-        header.alg,
-        expected_issuer,
-        expected_audience,
-    )
-        .map_err(OidcError::ValidationError)?;
+    let validated_claims =
+        validate_token_with_jwk::<T>(token, &jwk, header.alg, expected_issuer, expected_audience)
+            .map_err(OidcError::ValidationError)?;
 
     // Cache the validated token
     if let Ok(serialized) = serde_json::to_string(&validated_claims) {
@@ -166,20 +160,20 @@ mod tests {
     use std::time::Duration;
 
     struct TestConfig;
-    
+
     impl AuthenticationConfigProvider for TestConfig {
         fn get_provider_url(&self) -> String {
             "https://example.com".to_string()
         }
-        
+
         fn get_openid_configuration_url(&self) -> Option<String> {
             None
         }
-        
+
         fn get_jwks_cache_ttl(&self) -> Duration {
             DEFAULT_JWKS_TTL
         }
-        
+
         fn get_config_cache_ttl(&self) -> Duration {
             DEFAULT_CONFIG_TTL
         }
@@ -209,16 +203,36 @@ mod tests {
     fn refresh_claim_is_granted_once_per_cooldown() {
         let cache = memory_cache();
         let cooldown = Duration::from_secs(60);
-        assert!(try_claim_jwks_refresh(&cache, "https://a.example/jwks", cooldown));
-        assert!(!try_claim_jwks_refresh(&cache, "https://a.example/jwks", cooldown));
-        assert!(try_claim_jwks_refresh(&cache, "https://b.example/jwks", cooldown));
+        assert!(try_claim_jwks_refresh(
+            &cache,
+            "https://a.example/jwks",
+            cooldown
+        ));
+        assert!(!try_claim_jwks_refresh(
+            &cache,
+            "https://a.example/jwks",
+            cooldown
+        ));
+        assert!(try_claim_jwks_refresh(
+            &cache,
+            "https://b.example/jwks",
+            cooldown
+        ));
     }
 
     #[test]
     fn refresh_claim_is_granted_again_without_a_cooldown() {
         let cache = memory_cache();
-        assert!(try_claim_jwks_refresh(&cache, "https://a.example/jwks", Duration::ZERO));
-        assert!(try_claim_jwks_refresh(&cache, "https://a.example/jwks", Duration::ZERO));
+        assert!(try_claim_jwks_refresh(
+            &cache,
+            "https://a.example/jwks",
+            Duration::ZERO
+        ));
+        assert!(try_claim_jwks_refresh(
+            &cache,
+            "https://a.example/jwks",
+            Duration::ZERO
+        ));
     }
 
     #[tokio::test]
@@ -228,7 +242,11 @@ mod tests {
         let cache = memory_cache();
         // jwks_uri is unreachable: a download attempt would fail with a JwksError (500).
         let jwks_uri = "https://unreachable.invalid/jwks";
-        assert!(try_claim_jwks_refresh(&cache, jwks_uri, Duration::from_secs(60)));
+        assert!(try_claim_jwks_refresh(
+            &cache,
+            jwks_uri,
+            Duration::from_secs(60)
+        ));
 
         let token = token_with_kid("never-published");
         let result = validate_and_cache_token::<serde_json::Value>(
@@ -250,7 +268,10 @@ mod tests {
     async fn token_without_kid_is_rejected() {
         use base64::Engine;
         let engine = base64::engine::general_purpose::URL_SAFE_NO_PAD;
-        let token = format!("{}.e30.AAAA", engine.encode(r#"{"alg":"RS256","typ":"JWT"}"#));
+        let token = format!(
+            "{}.e30.AAAA",
+            engine.encode(r#"{"alg":"RS256","typ":"JWT"}"#)
+        );
 
         let result = validate_and_cache_token::<serde_json::Value>(
             &memory_cache(),

@@ -34,10 +34,12 @@ fn hash_field(hasher: &mut Sha256, field: &str) {
 }
 
 fn to_hex(bytes: &[u8]) -> String {
-    bytes.iter().fold(String::with_capacity(bytes.len() * 2), |mut out, b| {
-        let _ = write!(out, "{b:02x}");
-        out
-    })
+    bytes
+        .iter()
+        .fold(String::with_capacity(bytes.len() * 2), |mut out, b| {
+            let _ = write!(out, "{b:02x}");
+            out
+        })
 }
 
 /// Type-safe cache key for JWT tokens.
@@ -155,8 +157,14 @@ mod tests {
 
     #[test]
     fn token_key_is_deterministic_and_token_specific() {
-        assert_eq!(TokenCacheKey::from_token("a.b.c"), TokenCacheKey::from_token("a.b.c"));
-        assert_ne!(TokenCacheKey::from_token("a.b.c"), TokenCacheKey::from_token("a.b.d"));
+        assert_eq!(
+            TokenCacheKey::from_token("a.b.c"),
+            TokenCacheKey::from_token("a.b.c")
+        );
+        assert_ne!(
+            TokenCacheKey::from_token("a.b.c"),
+            TokenCacheKey::from_token("a.b.d")
+        );
     }
 
     #[test]

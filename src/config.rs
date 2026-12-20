@@ -137,19 +137,34 @@ mod tests {
 
     #[test]
     fn configured_audience_is_enforced() {
-        let config = Config { audience: audience(&["api"]), allow_any: false };
-        assert_eq!(resolve_expected_audience(&config).unwrap(), audience(&["api"]));
+        let config = Config {
+            audience: audience(&["api"]),
+            allow_any: false,
+        };
+        assert_eq!(
+            resolve_expected_audience(&config).unwrap(),
+            audience(&["api"])
+        );
     }
 
     #[test]
     fn configured_audience_wins_over_the_opt_out() {
-        let config = Config { audience: audience(&["api"]), allow_any: true };
-        assert_eq!(resolve_expected_audience(&config).unwrap(), audience(&["api"]));
+        let config = Config {
+            audience: audience(&["api"]),
+            allow_any: true,
+        };
+        assert_eq!(
+            resolve_expected_audience(&config).unwrap(),
+            audience(&["api"])
+        );
     }
 
     #[test]
     fn missing_audience_is_a_configuration_error() {
-        let config = Config { audience: None, allow_any: false };
+        let config = Config {
+            audience: None,
+            allow_any: false,
+        };
         assert!(matches!(
             resolve_expected_audience(&config),
             Err(OidcError::ConfigurationError(_))
@@ -158,7 +173,10 @@ mod tests {
 
     #[test]
     fn empty_audience_is_a_configuration_error() {
-        let config = Config { audience: audience(&[]), allow_any: false };
+        let config = Config {
+            audience: audience(&[]),
+            allow_any: false,
+        };
         assert!(matches!(
             resolve_expected_audience(&config),
             Err(OidcError::ConfigurationError(_))
@@ -168,7 +186,10 @@ mod tests {
     #[test]
     fn opt_out_allows_any_audience() {
         for audience in [None, self::audience(&[])] {
-            let config = Config { audience, allow_any: true };
+            let config = Config {
+                audience,
+                allow_any: true,
+            };
             assert_eq!(resolve_expected_audience(&config).unwrap(), None);
         }
     }
