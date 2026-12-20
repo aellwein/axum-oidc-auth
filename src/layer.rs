@@ -13,7 +13,7 @@ use crate::{
     cache::{InMemoryCache, JwksCache},
     config::{AuthenticationConfigProvider, resolve_expected_audience},
     token::extract_bearer_token,
-    validation::{get_oidc_config, validate_and_cache_token},
+    validation::{get_oidc_config, resolve_expected_issuer, validate_and_cache_token},
 };
 
 /// A layer that provides `OIDC` authentication for Axum services.
@@ -142,9 +142,10 @@ where
                 Err(err) => return Ok(err.into_response()),
             };
 
-            let expected_issuer = config
-                .get_expected_issuer()
-                .unwrap_or_else(|| config_doc.issuer.clone());
+            let expected_issuer = match resolve_expected_issuer(&config, &config_doc) {
+                Ok(issuer) => issuer,
+                Err(err) => return Ok(err.into_response()),
+            };
 
             // Validate token and extract claims
             let data: T = match validate_and_cache_token(
