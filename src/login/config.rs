@@ -1,0 +1,329 @@
+//! Configuration of the login flow.
+
+use std::time::Duration;
+
+use crate::{OidcError, config::AuthenticationConfigProvider};
+
+use super::crypto::SealingKey;
+
+/// How the client authenticates itself at the token endpoint.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ClientAuth {
+    /// HTTP Basic authentication (`client_secret_basic`). Most providers expect this.
+    #[default]
+    Basic,
+    /// The credentials in the request body (`client_secret_post`).
+    Post,
+}
+
+/// Configuration of [`OidcLoginLayer`](super::OidcLoginLayer).
+///
+/// Create it with [`LoginConfig::new`] and adjust it with the `with_*` methods.
+#[derive(Clone)]
+pub struct LoginConfig {
+    pub(super) provider_url: String,
+    pub(super) openid_configuration_url: Option<String>,
+    pub(super) expected_issuer: Option<String>,
+    pub(super) client_id: String,
+    pub(super) client_secret: Option<String>,
+    pub(super) redirect_uri: String,
+    pub(super) callback_path: String,
+    pub(super) scopes: Vec<String>,
+    pub(super) key: SealingKey,
+    pub(super) session_max_age: Duration,
+    pub(super) login_timeout: Duration,
+    pub(super) login_path: String,
+    pub(super) logout_path: String,
+    pub(super) post_logout_redirect: String,
+    pub(super) client_auth: ClientAuth,
+    pub(super) secure_cookies: bool,
+    pub(super) require_login: bool,
+    pub(super) store_id_token_hint: bool,
+}
+
+impl std::fmt::Debug for LoginConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LoginConfig")
+            .field("provider_url", &self.provider_url)
+            .field("client_id", &self.client_id)
+            .field("client_secret", &self.client_secret.as_ref().map(|_| "***"))
+            .field("redirect_uri", &self.redirect_uri)
+            .field("scopes", &self.scopes)
+            .field("login_path", &self.login_path)
+            .field("logout_path", &self.logout_path)
+            .field("require_login", &self.require_login)
+            .finish_non_exhaustive()
+    }
+}
+
+impl LoginConfig {
+    /// Creates a configuration.
+    ///
+    /// * `provider_url`: the base URL of the provider, which is its issuer.
+    /// * `client_id`: the client identifier registered at the provider. ID tokens must be
+    ///   issued for it.
+    /// * `redirect_uri`: the absolute URL the provider sends the browser back to, which must
+    ///   be registered at the provider. Its path is where the layer serves the callback.
+    ///   It must use HTTPS, except for loopback hosts.
+    /// * `session_secret`: a secret of at least 32 random bytes. The session cookies are
+    ///   encrypted with a key derived from it. Instances that serve the same users must
+    ///   share it, and changing it logs everybody out.
+    ///
+    /// # Errors
+    /// Returns [`OidcError::ConfigurationError`] if the redirect URI is not a valid HTTPS (or
+    /// loopback HTTP) URL or if the secret is too short.
+    pub fn new(
+        provider_url: impl Into<String>,
+        client_id: impl Into<String>,
+        redirect_uri: impl Into<String>,
+        session_secret: impl AsRef<[u8]>,
+    ) -> Result<Self, OidcError> {
+        let redirect_uri = redirect_uri.into();
+        crate::fetch::check_url_is_secure(&redirect_uri)
+            .map_err(|e| OidcError::ConfigurationError(format!("redirect URI: {e}")))?;
+        let parsed = reqwest::Url::parse(&redirect_uri)
+            .map_err(|e| OidcError::ConfigurationError(format!("redirect URI: {e}")))?;
+        if parsed.query().is_some() || parsed.fragment().is_some() {
+            return Err(OidcError::ConfigurationError(
+                "redirect URI must not have a query or a fragment".to_string(),
+            ));
+        }
+        let key = SealingKey::from_secret(session_secret.as_ref())
+            .map_err(OidcError::ConfigurationError)?;
+
+        Ok(Self {
+            provider_url: provider_url.into().trim_end_matches('/').to_string(),
+            openid_configuration_url: None,
+            expected_issuer: None,
+            client_id: client_id.into(),
+            client_secret: None,
+            callback_path: parsed.path().to_string(),
+            secure_cookies: parsed.scheme() == "https",
+            redirect_uri,
+            scopes: ["openid", "profile", "email"].map(String::from).to_vec(),
+            key,
+            session_max_age: Duration::from_secs(30 * 60),
+            login_timeout: Duration::from_secs(10 * 60),
+            login_path: "/auth".to_string(),
+            logout_path: "/auth/logout".to_string(),
+            post_logout_redirect: "/".to_string(),
+            client_auth: ClientAuth::default(),
+            require_login: false,
+            store_id_token_hint: true,
+        })
+    }
+
+    /// Sets the client secret of a confidential client.
+    #[must_use]
+    pub fn with_client_secret(mut self, secret: impl Into<String>) -> Self {
+        self.client_secret = Some(secret.into());
+        self
+    }
+
+    /// Sets how the client authenticates at the token endpoint. Defaults to HTTP Basic.
+    #[must_use]
+    pub fn with_client_auth(mut self, client_auth: ClientAuth) -> Self {
+        self.client_auth = client_auth;
+        self
+    }
+
+    /// Sets the requested scopes. `openid` is always requested. Defaults to
+    /// `openid profile email`.
+    #[must_use]
+    pub fn with_scopes<I, S>(mut self, scopes: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.scopes = scopes.into_iter().map(Into::into).collect();
+        if !self.scopes.iter().any(|scope| scope == "openid") {
+            self.scopes.insert(0, "openid".to_string());
+        }
+        self
+    }
+
+    /// Sets how long a login lasts before the user has to log in again. Defaults to 30
+    /// minutes.
+    ///
+    /// Sessions are stateless: the cookie carries them, so they cannot be revoked before
+    /// they end. Keep this short.
+    #[must_use]
+    pub fn with_session_max_age(mut self, max_age: Duration) -> Self {
+        self.session_max_age = max_age;
+        self
+    }
+
+    /// Sets the path that starts a login. Defaults to `/auth`.
+    #[must_use]
+    pub fn with_login_path(mut self, path: impl Into<String>) -> Self {
+        self.login_path = path.into();
+        self
+    }
+
+    /// Sets the path that logs out. Defaults to `/auth/logout`.
+    #[must_use]
+    pub fn with_logout_path(mut self, path: impl Into<String>) -> Self {
+        self.logout_path = path.into();
+        self
+    }
+
+    /// Sets where the browser lands after logging out. Defaults to `/`.
+    ///
+    /// A relative value is resolved against the redirect URI. For the redirect to work after
+    /// the provider session ended, the provider must have it registered as a post logout
+    /// redirect URI.
+    #[must_use]
+    pub fn with_post_logout_redirect(mut self, uri: impl Into<String>) -> Self {
+        self.post_logout_redirect = uri.into();
+        self
+    }
+
+    /// Makes every request without a session start a login, instead of leaving it to the
+    /// handlers. Requests other than `GET` and `HEAD` get `401 Unauthorized`, since a
+    /// browser cannot resume them after the login.
+    #[must_use]
+    pub fn with_require_login(mut self, require_login: bool) -> Self {
+        self.require_login = require_login;
+        self
+    }
+
+    /// Sets whether the cookies carry the `Secure` flag. Defaults to whether the redirect URI
+    /// uses HTTPS, which is the right choice unless a proxy terminates TLS in front of a
+    /// plain HTTP redirect URI.
+    #[must_use]
+    pub fn with_secure_cookies(mut self, secure: bool) -> Self {
+        self.secure_cookies = secure;
+        self
+    }
+
+    /// Sets whether the session keeps the ID token, to send it as `id_token_hint` when
+    /// logging out at the provider. Defaults to `true`. It makes the cookie larger.
+    #[must_use]
+    pub fn with_store_id_token_hint(mut self, store: bool) -> Self {
+        self.store_id_token_hint = store;
+        self
+    }
+
+    /// Sets the issuer that ID tokens must carry. See
+    /// [`AuthenticationConfigProvider::get_expected_issuer`].
+    #[must_use]
+    pub fn with_expected_issuer(mut self, issuer: impl Into<String>) -> Self {
+        self.expected_issuer = Some(issuer.into());
+        self
+    }
+
+    /// Sets the URL of the discovery document, if it is not at the default location.
+    #[must_use]
+    pub fn with_openid_configuration_url(mut self, url: impl Into<String>) -> Self {
+        self.openid_configuration_url = Some(url.into());
+        self
+    }
+
+    pub(super) fn configuration_url(&self) -> String {
+        self.openid_configuration_url
+            .clone()
+            .unwrap_or_else(|| format!("{}/.well-known/openid-configuration", self.provider_url))
+    }
+
+    fn cookie_prefix(&self) -> &'static str {
+        if self.secure_cookies {
+            "__Host-oidc-"
+        } else {
+            "oidc-"
+        }
+    }
+
+    pub(super) fn session_cookie_name(&self) -> String {
+        format!("{}session", self.cookie_prefix())
+    }
+
+    pub(super) fn login_cookie_name(&self) -> String {
+        format!("{}login", self.cookie_prefix())
+    }
+}
+
+impl AuthenticationConfigProvider for LoginConfig {
+    fn get_provider_url(&self) -> String {
+        self.provider_url.clone()
+    }
+
+    fn get_openid_configuration_url(&self) -> Option<String> {
+        self.openid_configuration_url.clone()
+    }
+
+    fn get_expected_issuer(&self) -> Option<String> {
+        self.expected_issuer.clone()
+    }
+
+    fn get_expected_audience(&self) -> Option<Vec<String>> {
+        Some(vec![self.client_id.clone()])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SECRET: &str = "0123456789abcdef0123456789abcdef";
+
+    fn config(redirect_uri: &str) -> Result<LoginConfig, OidcError> {
+        LoginConfig::new("https://idp.example/", "client", redirect_uri, SECRET)
+    }
+
+    #[test]
+    fn the_callback_path_comes_from_the_redirect_uri() {
+        let config = config("https://app.example/auth/callback").unwrap();
+        assert_eq!(config.callback_path, "/auth/callback");
+        assert!(config.secure_cookies);
+        assert_eq!(config.provider_url, "https://idp.example");
+        assert_eq!(config.session_cookie_name(), "__Host-oidc-session");
+    }
+
+    #[test]
+    fn a_cleartext_redirect_uri_is_only_allowed_on_loopback() {
+        assert!(config("http://app.example/callback").is_err());
+        let local = config("http://localhost:8080/callback").unwrap();
+        assert!(!local.secure_cookies);
+        assert_eq!(local.login_cookie_name(), "oidc-login");
+    }
+
+    #[test]
+    fn a_redirect_uri_with_a_query_is_refused() {
+        assert!(config("https://app.example/callback?x=1").is_err());
+        assert!(config("not a url").is_err());
+    }
+
+    #[test]
+    fn a_short_secret_is_refused() {
+        let result = LoginConfig::new("https://idp.example", "c", "https://a.example/cb", "short");
+        assert!(matches!(result, Err(OidcError::ConfigurationError(_))));
+    }
+
+    #[test]
+    fn openid_is_always_requested() {
+        let config = config("https://app.example/cb")
+            .unwrap()
+            .with_scopes(["email"]);
+        assert_eq!(config.scopes, ["openid", "email"]);
+    }
+
+    #[test]
+    fn debug_output_hides_the_secrets() {
+        let config = config("https://app.example/cb")
+            .unwrap()
+            .with_client_secret("hunter2-hunter2");
+        let debug = format!("{config:?}");
+        // No message: a failed assertion would print the very text that must not leak.
+        assert!(!debug.contains("hunter2"));
+        assert!(!debug.contains(SECRET));
+    }
+
+    #[test]
+    fn the_audience_is_the_client_id() {
+        let config = config("https://app.example/cb").unwrap();
+        assert_eq!(
+            config.get_expected_audience(),
+            Some(vec!["client".to_string()])
+        );
+    }
+}

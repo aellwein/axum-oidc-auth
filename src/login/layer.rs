@@ -1,0 +1,165 @@
+//! The layer that serves the login routes and provides the session to the handlers.
+
+use std::{future::Future, marker::PhantomData, pin::Pin, sync::Arc};
+
+use axum_core::{extract::Request, response::Response};
+use http::Method;
+use serde::{Serialize, de::DeserializeOwned};
+use tower::{BoxError, Layer, Service};
+
+use crate::cache::{InMemoryCache, JwksCache};
+
+use super::{
+    config::LoginConfig,
+    flow::{
+        Shared, handle_callback, handle_logout, login_url, method_not_allowed, read_session,
+        redirect_to, start_login, unauthorized,
+    },
+    session::LoginContext,
+};
+
+/// A layer that logs users in with the OpenID Connect authorization code flow.
+///
+/// It serves three routes itself, whatever the inner service does with them:
+///
+/// * the login path (default `/auth`) sends the browser to the provider,
+/// * the callback path (the path of the redirect URI) completes the login and
+/// * the logout path (default `/auth/logout`) ends the session.
+///
+/// For all other requests it reads the session cookie and makes the session available to
+/// the [`Session`](super::Session) and [`OptionalSession`](super::OptionalSession)
+/// extractors. With [`LoginConfig::with_require_login`], requests without a session are
+/// sent to the login before they reach the inner service.
+///
+/// `T` is the type the claims of the ID token are read into. The session cookie carries
+/// them, so keep it small.
+pub struct OidcLoginLayer<T> {
+    shared: Arc<Shared>,
+    _claims: PhantomData<fn() -> T>,
+}
+
+impl<T> Clone for OidcLoginLayer<T> {
+    fn clone(&self) -> Self {
+        Self {
+            shared: Arc::clone(&self.shared),
+            _claims: PhantomData,
+        }
+    }
+}
+
+impl<T> OidcLoginLayer<T> {
+    /// Creates the layer with an in-memory cache for the provider's configuration and keys.
+    #[must_use]
+    pub fn new(config: LoginConfig) -> Self {
+        Self::with_cache(config, Arc::new(InMemoryCache::new()))
+    }
+
+    /// Creates the layer with a custom cache for the provider's configuration and keys.
+    #[must_use]
+    pub fn with_cache(config: LoginConfig, cache: Arc<dyn JwksCache>) -> Self {
+        Self {
+            shared: Arc::new(Shared { config, cache }),
+            _claims: PhantomData,
+        }
+    }
+}
+
+impl<S, T> Layer<S> for OidcLoginLayer<T> {
+    type Service = OidcLoginService<S, T>;
+
+    fn layer(&self, inner: S) -> Self::Service {
+        OidcLoginService {
+            inner,
+            shared: Arc::clone(&self.shared),
+            _claims: PhantomData,
+        }
+    }
+}
+
+/// The service created by [`OidcLoginLayer`].
+pub struct OidcLoginService<S, T> {
+    inner: S,
+    shared: Arc<Shared>,
+    _claims: PhantomData<fn() -> T>,
+}
+
+impl<S: Clone, T> Clone for OidcLoginService<S, T> {
+    fn clone(&self) -> Self {
+        Self {
+            inner: self.inner.clone(),
+            shared: Arc::clone(&self.shared),
+            _claims: PhantomData,
+        }
+    }
+}
+
+impl<S, T> Service<Request> for OidcLoginService<S, T>
+where
+    S: Service<Request, Response = Response> + Send + Clone + 'static,
+    S::Future: Send + 'static,
+    S::Error: Into<BoxError>,
+    T: DeserializeOwned + Serialize + Clone + Send + Sync + 'static,
+{
+    type Response = S::Response;
+    type Error = S::Error;
+    type Future = Pin<Box<dyn Future<Output = Result<Self::Response, Self::Error>> + Send>>;
+
+    fn poll_ready(
+        &mut self,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Result<(), Self::Error>> {
+        self.inner.poll_ready(cx)
+    }
+
+    fn call(&mut self, mut req: Request) -> Self::Future {
+        // Call the service that was made ready, and leave a fresh clone behind.
+        let clone = self.inner.clone();
+        let mut inner = std::mem::replace(&mut self.inner, clone);
+        let shared = Arc::clone(&self.shared);
+
+        Box::pin(async move {
+            let config = &shared.config;
+            let path = req.uri().path();
+
+            if path == config.login_path {
+                return Ok(if req.method() == Method::GET {
+                    start_login(&shared, req.uri().query()).await
+                } else {
+                    method_not_allowed()
+                });
+            }
+            if path == config.callback_path {
+                return Ok(if req.method() == Method::GET {
+                    handle_callback::<T>(&shared, req.uri().query(), req.headers()).await
+                } else {
+                    method_not_allowed()
+                });
+            }
+            if path == config.logout_path {
+                return Ok(if matches!(*req.method(), Method::GET | Method::POST) {
+                    handle_logout::<T>(&shared, req.headers()).await
+                } else {
+                    method_not_allowed()
+                });
+            }
+
+            let session = read_session::<T>(config, req.headers());
+            let login_url = login_url(
+                config,
+                req.uri().path_and_query().map_or("/", |pq| pq.as_str()),
+            );
+
+            if config.require_login && session.is_none() {
+                return Ok(if matches!(*req.method(), Method::GET | Method::HEAD) {
+                    redirect_to(&login_url)
+                } else {
+                    unauthorized()
+                });
+            }
+
+            req.extensions_mut()
+                .insert(LoginContext { session, login_url });
+            inner.call(req).await
+        })
+    }
+}

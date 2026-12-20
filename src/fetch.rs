@@ -44,7 +44,7 @@ fn client() -> Result<&'static Client, String> {
 /// Provider documents carry the trust anchors (the signing keys), so they must come over
 /// HTTPS. Cleartext HTTP is accepted only for loopback hosts, which is for local development
 /// and tests.
-fn check_url_is_secure(url: &str) -> Result<(), String> {
+pub fn check_url_is_secure(url: &str) -> Result<(), String> {
     let parsed = reqwest::Url::parse(url).map_err(|e| format!("invalid URL: {e}"))?;
     match parsed.scheme() {
         "https" => Ok(()),
@@ -72,12 +72,44 @@ pub async fn get_json_limited<T: DeserializeOwned>(
     max_bytes: usize,
 ) -> Result<T, String> {
     check_url_is_secure(url)?;
-    let mut response = client()?
+    let response = client()?
         .get(url)
         .send()
         .await
         .map_err(|e| format!("request failed: {e}"))?;
 
+    read_json_limited(response, max_bytes).await
+}
+
+/// Sends `form` to `url` as an `application/x-www-form-urlencoded` POST and parses the
+/// response body as JSON, reading at most `max_bytes` of it.
+///
+/// The same rules as for [`get_json_limited`] apply. `basic_auth` is sent as an HTTP Basic
+/// `Authorization` header. The response body is never included in an error, because it can
+/// echo secrets.
+#[cfg(feature = "login")]
+pub async fn post_form_limited<T: DeserializeOwned>(
+    url: &str,
+    form: &[(&str, &str)],
+    basic_auth: Option<(&str, &str)>,
+    max_bytes: usize,
+) -> Result<T, String> {
+    check_url_is_secure(url)?;
+    let mut request = client()?.post(url).form(form);
+    if let Some((user, password)) = basic_auth {
+        request = request.basic_auth(user, Some(password));
+    }
+    let response = request
+        .send()
+        .await
+        .map_err(|e| format!("request failed: {e}"))?;
+    read_json_limited(response, max_bytes).await
+}
+
+async fn read_json_limited<T: DeserializeOwned>(
+    mut response: reqwest::Response,
+    max_bytes: usize,
+) -> Result<T, String> {
     let status = response.status();
     if !status.is_success() {
         return Err(format!("unexpected status {status}"));

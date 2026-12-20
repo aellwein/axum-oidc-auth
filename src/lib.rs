@@ -55,6 +55,8 @@ pub mod error;
 mod fetch;
 pub mod jwks;
 pub mod layer;
+#[cfg(feature = "login")]
+pub mod login;
 pub mod token;
 pub mod validation;
 
