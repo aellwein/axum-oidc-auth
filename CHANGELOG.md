@@ -1,0 +1,54 @@
+# Changelog
+
+All notable changes to axum-oidc-auth are listed here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/). While the version is below 1.0, a minor release can contain breaking changes. They are marked and explained.
+
+## 0.1.0
+
+The first release of axum-oidc-auth, a maintained fork of [`axum-oidc-layer`](https://github.com/adiepenbrock/axum-oidc-layer) 0.2.0 by Andreas Diepenbrock. It contains the fixes of a security review of that crate, a browser login flow and a test suite. The release date is added when the version is tagged.
+
+### Added
+
+- **Browser login** behind the new `login` cargo feature, which is off by default. `OidcLoginLayer` serves the login, the callback and the logout, and provides the session to handlers through the `Session` and `OptionalSession` extractors. It uses the authorization code flow with PKCE (`S256`), `state` and `nonce`, checks the ID token like a bearer token, and keeps the session in an AES-256-GCM encrypted cookie. See the README for the limits, in particular that sessions cannot be revoked before they end.
+- `AuthenticationConfigProvider::get_jwks_refresh_cooldown`, the shortest time between two JWKS downloads. The default is 1 minute.
+- `AuthenticationConfigProvider::get_token_cache_max_ttl`, the longest time a validated token stays in the cache. The default is 5 minutes, and a zero duration turns token caching off.
+- `AuthenticationConfigProvider::allow_any_audience`, to opt out of the audience check explicitly.
+- `OidcConfiguration` has the new optional fields `authorization_endpoint`, `token_endpoint` and `end_session_endpoint`.
+- CI: a build workflow (format, clippy, tests), test coverage reported to Codecov, weekly Dependabot updates for Cargo and GitHub Actions, and CodeQL scanning. All GitHub Actions are pinned by commit.
+- Tests for the bearer token layer, the login flow and the crate root, against a mock identity provider.
+- [SECURITY.md](SECURITY.md) with private vulnerability reporting, and [CONTRIBUTING.md](CONTRIBUTING.md).
+
+### Security
+
+These fix the findings of the security review. The ratings are the reviewer's own assessment.
+
+- **High:** the token cache key was a 64-bit hash with a fixed, public key, so two tokens could collide and one user could be served the claims of another. The key is now a SHA-256 digest over length-prefixed fields.
+- **High:** any unauthenticated request could make the layer download the JWKS, by sending a token with a made-up `kid`. The download is now limited to one per cooldown window. The provider requests also have timeouts, no redirects and a 1 MiB size limit, and an unknown `kid` returns 401 instead of 500.
+- **High:** audience validation was off by default, so a token that the issuer minted for another client or API was accepted. The audience is now required.
+- **Medium:** the signature algorithm came from the token header, and the `use` and `alg` of the key were ignored. Only asymmetric algorithms are accepted now, and a key must be meant for signatures and for the algorithm of the token.
+- **Medium:** `nbf` was not enforced. A token that is not valid yet is refused.
+- **Medium:** the issuer was taken from the discovery document without checking it against the provider URL, and provider documents could be fetched over cleartext HTTP. Both are fixed, see the upgrade notes.
+- **Medium:** a validated token stayed in the cache for its whole lifetime, so a revoked token kept working, and every cache read took a write lock and swept the whole cache. The cache lifetime is capped, reads use a shared lock, and the in-memory cache holds at most 10,000 entries.
+- **Low:** the `Authorization` header was parsed loosely. The scheme is now matched case-insensitively, followed by exactly one token. Responses with status 401 carry a `WWW-Authenticate` header. The crate forbids `unsafe` code.
+
+### Changed
+
+- The crate is renamed to `axum-oidc-auth` and starts at version 0.1.0. The original author stays in `authors`.
+- Dependencies are updated to their latest releases and pinned to exact versions, including `jsonwebtoken` 12, `reqwest` 0.13 and `base64` 0.23. `jsonwebtoken` uses the `aws_lc_rs` backend, because it panics at the first signature check without one.
+- The code is formatted with `rustfmt`.
+
+### Removed
+
+- The unused dependency `axum-extra`.
+
+### Upgrade from axum-oidc-layer 0.2.0
+
+Rename the dependency and the paths in your code from `axum_oidc_layer` to `axum_oidc_auth`. Then check these breaking changes:
+
+- **Audience:** return the audience from `get_expected_audience`. Without it, every request is rejected with a configuration error (500). If your issuer is dedicated to your service and you accept any audience, return `true` from `allow_any_audience`.
+- **Issuer:** the issuer in the discovery document must equal the provider URL, ignoring a trailing slash. If your provider publishes another issuer, which some multi-tenant setups do, set it with `get_expected_issuer`.
+- **HTTPS:** the provider URL and the discovery document must use HTTPS. Cleartext HTTP is only accepted for loopback hosts, such as `localhost`.
+- **Algorithms:** tokens signed with HMAC (`HS256`, `HS384`, `HS512`) are refused. A verifier that only holds public keys has no use for them.
+- **Caching:** a token is checked again after at most 5 minutes, even if it is valid for longer. Change this with `get_token_cache_max_ttl`.
+- **Key rotation:** a signing key that the layer has not seen yet is picked up after at most one cooldown, 1 minute by default. Change this with `get_jwks_refresh_cooldown`.
+- **Struct literals:** `OidcConfiguration` has new fields. Code that builds it as a struct literal has to set them, for example to `None`. Code that only reads it from JSON is not affected.
+- **Headers:** a lowercase `bearer` scheme is accepted, and a header such as `Bearer a b` is refused.

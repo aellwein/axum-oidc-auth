@@ -1,0 +1,46 @@
+# Contributing
+
+Thank you for your interest in axum-oidc-auth. This page describes how to propose a change.
+
+## Reporting bugs and requesting features
+
+Open an issue on GitHub. Include the crate version, the identity provider you use (for example Keycloak or Entra ID), the features you enable and the smallest configuration that shows the problem. Remove secrets such as client secrets, session secrets and tokens before you post anything.
+
+For security problems, do not open a public issue. Follow [SECURITY.md](SECURITY.md) and report them privately instead.
+
+## Requirements for a change
+
+- **Format the code.** Run `cargo fmt --all` before you push.
+- **Keep clippy clean.** Run `cargo clippy --all-targets --all-features -- -D warnings` and fix every warning. The project keeps zero warnings.
+- **Keep the tests passing.** Run `cargo test --all-features` and `cargo test`. The second command checks that the crate works without the optional `login` feature. CI runs the same checks on every push.
+- **Add tests for behavior changes.** Write them in the `tests/` folder, not in the source files. The mock identity provider in `tests/common/mod.rs` serves a discovery document, a JWKS and a token endpoint, and it generates its own signing keys. Use it, and extend it when a test needs another behavior.
+- **Test the refusals.** This crate decides who gets in. For every check that refuses a request or a token, add a test that fails when the check is removed. Break the check on purpose once to see that the test notices.
+- **Keep secrets out of the tests.** Generate keys, secrets and nonces when the test runs. Do not commit private keys. Static analysis flags hard-coded key material and cleartext URLs in test code too, so build deliberate cleartext URLs at run time.
+- **Pin dependencies exactly.** Write dependency versions as `=major.minor.patch` in `Cargo.toml`. Dependabot proposes updates every week and keeps the pins.
+- **Pin GitHub Actions by commit.** Use the full commit SHA with the version as a trailing comment, for example `uses: owner/action@<sha> # v1.2.3`. Do not use a tag or a branch.
+- **Keep the minimum Rust version.** `rust-version` in `Cargo.toml` is the oldest supported compiler. Do not use newer language features without raising it in the same pull request.
+- **Keep the scope small.** One pull request should contain one logical change.
+- **Describe the change.** Write commit messages as `scope: description`, for example `jwks: reject keys that are not meant for signatures`. The scope is the module or area that changes. Explain why in the body when the diff does not make it obvious.
+- **Update the docs.** If a change affects the configuration or the public API, update the README and the documentation comments in the same pull request.
+- **Note the change in the changelog.** Add an entry to [CHANGELOG.md](CHANGELOG.md) when the change is visible to users. Mark a change that can break existing users, and say what they have to do.
+
+## Coverage
+
+CI measures coverage with `cargo-llvm-cov` and uploads it to Codecov. To see it locally, install `cargo-llvm-cov` and run:
+
+```sh
+cargo llvm-cov --all-features
+```
+
+Doctests are not part of the report. New code should come with tests that cover its branches, in particular the error paths.
+
+## Pull requests
+
+1. Create a branch from `main`.
+2. Make the change, with tests and documentation where needed.
+3. Open a pull request against `main` and describe what changed and why. If it has more than one commit, list them.
+4. All checks must pass before it is merged: `build`, `coverage`, the Codecov statuses and CodeQL.
+
+## Licensing
+
+By contributing, you agree that your contribution is licensed under the [Apache License 2.0](LICENSE), as section 5 of that license provides.
