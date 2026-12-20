@@ -13,6 +13,7 @@ For security problems, do not open a public issue. Follow [SECURITY.md](SECURITY
 - **Format the code.** Run `cargo fmt --all` before you push.
 - **Keep clippy clean.** Run `cargo clippy --all-targets --all-features -- -D warnings` and fix every warning. The project keeps zero warnings.
 - **Keep the tests passing.** Run `cargo test --all-features` and `cargo test`. The second command checks that the crate works without the optional `login` feature. CI runs the same checks on every push.
+- **Document the code.** Every public item needs a doc comment. The crate enforces this with `#![warn(missing_docs)]`, and CI fails on warnings. When a change affects what an item does, its defaults, its errors or its security properties, update the doc comments in the same pull request, so the documentation on docs.rs stays true. Say why, not only what: a reader should be able to use the item without reading its source. Examples in doc comments are compiled and run by `cargo test`, so keep them working. Check the result with `RUSTDOCFLAGS="-D warnings" cargo doc --all-features --no-deps`, and again without `--all-features`. Items of the optional `login` module do not exist without the feature, so write their names as code instead of linking to them from the crate docs.
 - **Add tests for behavior changes.** Write them in the `tests/` folder, not in the source files. The mock identity provider in `tests/common/mod.rs` serves a discovery document, a JWKS and a token endpoint, and it generates its own signing keys. Use it, and extend it when a test needs another behavior.
 - **Test the refusals.** This crate decides who gets in. For every check that refuses a request or a token, add a test that fails when the check is removed. Break the check on purpose once to see that the test notices.
 - **Keep secrets out of the tests.** Generate keys, secrets and nonces when the test runs. Do not commit private keys. Static analysis flags hard-coded key material and cleartext URLs in test code too, so build deliberate cleartext URLs at run time.
@@ -21,7 +22,7 @@ For security problems, do not open a public issue. Follow [SECURITY.md](SECURITY
 - **Keep the minimum Rust version.** `rust-version` in `Cargo.toml` is the oldest supported compiler. Do not use newer language features without raising it in the same pull request.
 - **Keep the scope small.** One pull request should contain one logical change.
 - **Describe the change.** Write commit messages as `scope: description`, for example `jwks: reject keys that are not meant for signatures`. The scope is the module or area that changes. Explain why in the body when the diff does not make it obvious.
-- **Update the docs.** If a change affects the configuration or the public API, update the README and the documentation comments in the same pull request.
+- **Update the docs.** If a change affects the configuration or the public API, update the README in the same pull request, together with the documentation comments described above.
 - **Note the change in the changelog.** Add an entry to [CHANGELOG.md](CHANGELOG.md) when the change is visible to users. Mark a change that can break existing users, and say what they have to do.
 
 ## Coverage
@@ -39,7 +40,7 @@ Doctests are not part of the report. New code should come with tests that cover 
 1. Create a branch from `main`.
 2. Make the change, with tests and documentation where needed.
 3. Open a pull request against `main` and describe what changed and why. If it has more than one commit, list them.
-4. All checks must pass before it is merged: `build`, `coverage`, the Codecov statuses and CodeQL.
+4. All checks must pass before it is merged: `build` (format, clippy, tests and documentation), `coverage`, the Codecov statuses and CodeQL.
 
 ## Licensing
 

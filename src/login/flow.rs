@@ -54,6 +54,7 @@ pub(super) struct Shared {
     pub cache: Arc<dyn JwksCache>,
 }
 
+/// The current time in seconds since the Unix epoch, or 0 if the clock is before it.
 pub(super) fn unix_now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -74,6 +75,7 @@ pub(super) fn parse_query(query: &str) -> Vec<(String, String)> {
     )
 }
 
+/// The first value of `key` in the parsed query `pairs`.
 fn query_value<'a>(pairs: &'a [(String, String)], key: &str) -> Option<&'a str> {
     pairs
         .iter()
@@ -135,6 +137,7 @@ fn code_challenge(verifier: &str) -> String {
     URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
 }
 
+/// Builds a response that must not be cached. Falls back to a bare 500 if a header is invalid.
 fn response(status: StatusCode, body: &str, headers: &[(header::HeaderName, &str)]) -> Response {
     let mut builder = Response::builder()
         .status(status)
@@ -151,6 +154,7 @@ fn response(status: StatusCode, body: &str, headers: &[(header::HeaderName, &str
         })
 }
 
+/// Builds a `303 See Other` to `location` that sets `cookies` and must not be cached.
 fn redirect(location: &str, cookies: &[String]) -> Response {
     let mut builder = Response::builder()
         .status(StatusCode::SEE_OTHER)
@@ -166,6 +170,7 @@ fn redirect(location: &str, cookies: &[String]) -> Response {
     })
 }
 
+/// Builds a plain text error page that sets `cookies` and must not be cached.
 fn failure(status: StatusCode, message: &str, cookies: &[String]) -> Response {
     let mut builder = Response::builder()
         .status(status)
@@ -250,6 +255,11 @@ fn seal_session<T: Serialize>(
 
 // ---- start ---------------------------------------------------------------------------
 
+/// Starts a login: sends the browser to the provider's authorization endpoint.
+///
+/// A fresh `state`, `nonce` and PKCE verifier are generated for every login and kept in the
+/// login cookie. The `return_to` query parameter says where the browser lands afterwards. It
+/// is honored only if it is a path of this site, otherwise the browser lands on `/`.
 pub(super) async fn start_login(shared: &Shared, query: Option<&str>) -> Response {
     let config = &shared.config;
     let params = parse_query(query.unwrap_or_default());
@@ -326,6 +336,10 @@ struct TokenResponse {
     id_token: Option<String>,
 }
 
+/// Exchanges the authorization `code` for tokens at the token endpoint.
+///
+/// The request carries the PKCE `verifier`. A confidential client authenticates with the
+/// configured [`ClientAuth`] method, and a public client sends only its ID.
 async fn exchange_code(
     config: &LoginConfig,
     token_endpoint: &str,
@@ -388,6 +402,13 @@ fn check_id_token_claims(
     Ok(())
 }
 
+/// Completes a login when the provider sends the browser back.
+///
+/// The login cookie is cleared whatever happens, so a login can be completed only once. The
+/// `state` must match the one in the login cookie, the code is exchanged with the PKCE
+/// verifier, and the ID token is validated: signature, issuer, audience and times as for any
+/// token, then the nonce, the subject and the authorized party. On success the claims are
+/// stored in the session cookie and the browser is redirected to where the login started.
 pub(super) async fn handle_callback<T>(
     shared: &Shared,
     query: Option<&str>,
@@ -520,6 +541,9 @@ where
 
 // ---- logout --------------------------------------------------------------------------
 
+/// Ends the session: clears the session cookie, and sends the browser to the provider's end
+/// session endpoint if it announces one, so the provider session ends too. Without such an
+/// endpoint, only the session of this application ends.
 pub(super) async fn handle_logout<T>(shared: &Shared, headers: &HeaderMap) -> Response
 where
     T: DeserializeOwned,
@@ -562,6 +586,7 @@ where
     }
 }
 
+/// The answer to a login route that is called with a method other than `GET`.
 pub(super) fn method_not_allowed() -> Response {
     response(
         StatusCode::METHOD_NOT_ALLOWED,
@@ -570,10 +595,13 @@ pub(super) fn method_not_allowed() -> Response {
     )
 }
 
+/// The answer to a request that needs a session, when a browser cannot repeat it after a
+/// login (anything other than `GET` or `HEAD`).
 pub(super) fn unauthorized() -> Response {
     response(StatusCode::UNAUTHORIZED, "login required", &[])
 }
 
+/// Redirects to `location` without setting any cookie.
 pub(super) fn redirect_to(location: &str) -> Response {
     redirect(location, &[])
 }

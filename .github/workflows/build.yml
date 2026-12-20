@@ -37,6 +37,15 @@ jobs:
       - name: Test
         run: cargo test --all-features
 
+      # Fails on a broken link or a warning in the documentation. The second run checks the
+      # crate without the optional features.
+      - name: Docs
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: |
+          cargo doc --all-features --no-deps
+          cargo doc --no-deps
+
   # Measures test coverage and uploads it to Codecov. The Codecov token is read from the
   # repository secret CODECOV_TOKEN. Doctests are not part of the report.
   coverage:

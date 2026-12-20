@@ -52,6 +52,22 @@ impl Default for InMemoryCache {
 
 impl InMemoryCache {
     /// Creates a new in-memory cache instance.
+    ///
+    /// # Example
+    ///
+    /// ```
+    /// use std::time::Duration;
+    /// use axum_oidc_auth::{InMemoryCache, JwksCache};
+    ///
+    /// let cache = InMemoryCache::new();
+    /// cache.set("key", "value".to_string(), Duration::from_secs(60));
+    /// assert_eq!(cache.get("key").as_deref(), Some("value"));
+    /// assert_eq!(cache.get("other"), None);
+    ///
+    /// // An entry with no time to live left is never returned.
+    /// cache.set("gone", "value".to_string(), Duration::ZERO);
+    /// assert_eq!(cache.get("gone"), None);
+    /// ```
     #[must_use]
     pub fn new() -> Self {
         Self::with_limits(CLEANUP_INTERVAL, MAX_ENTRIES)
