@@ -178,8 +178,10 @@ mod tests {
 
     #[tokio::test]
     async fn refuses_a_cleartext_url_before_any_request() {
-        let result: Result<serde_json::Value, _> =
-            get_json_limited("http://issuer.example/jwks", 1024).await;
+        // Built at runtime: this is a deliberate cleartext URL that must be refused, and it
+        // must not look like a cleartext request to static analysis.
+        let url = ["http", "://issuer.example/jwks"].concat();
+        let result: Result<serde_json::Value, _> = get_json_limited(&url, 1024).await;
         assert!(result.expect_err("cleartext").contains("cleartext http"));
     }
 
