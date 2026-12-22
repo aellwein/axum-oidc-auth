@@ -57,6 +57,24 @@ the session is not refreshed. Claims are a snapshot from the login. Logout by `G
 triggered by any site and at most logs the user out. The `sessions` feature, below, lifts the
 first two limits.
 
+### Claims from the userinfo endpoint
+
+Many providers keep the profile, the groups or the email out of the ID token. With
+`with_userinfo(true)` the login asks the provider's `userinfo_endpoint` with the access token and
+merges the answer into the claims, before they are read as your claims type. It works with both
+kinds of session.
+
+- A claim of the answer replaces one of the same name, except the ones that describe the token
+  or the authentication (`iss`, `aud`, `exp`, `iat`, `nbf`, `nonce`, `azp`, `at_hash`, `c_hash`,
+  `auth_time`, `acr`, `amr`, `sid`, `sub`).
+- The `sub` of the answer must be the one of the ID token. A signed answer
+  (`application/jwt`) is not supported.
+- A login is refused if the endpoint cannot be used, because the claims would be incomplete.
+  Nothing is asked if the provider announces no `userinfo_endpoint`, or issued no access token.
+- With a session store the claims are renewed the same way at every refresh. A refresh that
+  cannot reach the endpoint keeps the claims and still renews the tokens, and an answer for
+  another subject ends the session.
+
 ## Server-side sessions (feature `sessions`)
 
 With the `sessions` feature (which implies `login`), the session can live in a store on the

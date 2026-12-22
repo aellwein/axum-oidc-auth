@@ -252,6 +252,7 @@ mod tests {
             token_endpoint: None,
             end_session_endpoint: None,
             revocation_endpoint: None,
+            userinfo_endpoint: None,
         }
     }
 

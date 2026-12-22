@@ -31,7 +31,7 @@ Goals:
   same session at the same time.
 
 Non-goals for the first step: refresh token revocation at logout (RFC 7009), back-channel logout,
-Redis or SQL stores, calling the userinfo endpoint. The trait leaves room for them.
+Redis or SQL stores. The trait leaves room for them.
 
 ## Public API
 
@@ -329,8 +329,23 @@ a response without ID token, `invalid_grant`, `server_error`, and a delay.
   for `RS256`, `ES256` and `PS256`, SHA-384 for the `*384` algorithms, SHA-512 for `*512`). A
   mismatch refuses the login or the refresh.
 
+## Userinfo
+
+`LoginConfig::with_userinfo(true)` (off by default) asks the `userinfo_endpoint` with the access
+token after the ID token is validated, at the login and, with a store, at every refresh. The
+answer is merged into the claims as a JSON object before they are read as the claims type of the
+application.
+
+- The answer must be an object with a `sub` equal to the one of the ID token (Core, section
+  5.3.2). A signed answer is not supported.
+- The claims that describe the token or the authentication cannot be replaced, so the endpoint
+  cannot change who the token was issued to or when it ends.
+- At the login a failure refuses the login, because the application asked for these claims. At a
+  refresh a failure that may pass keeps the claims and renews the tokens, and a wrong subject
+  ends the session like a wrong subject in the ID token does.
+- The endpoint is not asked when the token endpoint issued no access token.
+
 ## Later (TODO)
 
-- **Userinfo** after a login or a refresh, to renew claims the ID token does not carry.
 - Back-channel logout, which needs an index by `sub` and `sid` in the store.
 - A Redis store, as a separate crate.

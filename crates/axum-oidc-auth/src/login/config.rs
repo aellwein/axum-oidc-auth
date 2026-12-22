@@ -80,6 +80,7 @@ pub struct LoginConfig {
     pub(super) secure_cookies: bool,
     pub(super) require_login: bool,
     pub(super) store_id_token_hint: bool,
+    pub(super) userinfo: bool,
 }
 
 impl std::fmt::Debug for LoginConfig {
@@ -189,6 +190,7 @@ impl LoginConfig {
             client_auth: ClientAuth::default(),
             require_login: false,
             store_id_token_hint: true,
+            userinfo: false,
         })
     }
 
@@ -232,6 +234,28 @@ impl LoginConfig {
     #[must_use]
     pub fn with_token_revocation(mut self, revoke: bool) -> Self {
         self.revoke_tokens = revoke;
+        self
+    }
+
+    /// Sets whether the claims of the session are completed from the userinfo endpoint (`OpenID`
+    /// Connect Core, section 5.3). Off by default.
+    ///
+    /// Many providers keep the profile, the groups or the email out of the ID token. With this on,
+    /// the login asks the userinfo endpoint with the access token and merges the answer into the
+    /// claims, before they are read as the claims type of the application. A claim of the answer
+    /// replaces one of the same name, except those that describe the token or the authentication
+    /// (`iss`, `aud`, `exp`, `iat`, `nbf`, `nonce`, `azp`, `at_hash`, `c_hash`, `auth_time`,
+    /// `acr`, `amr`, `sid` and `sub`). The answer must be for the subject of the ID token. A
+    /// signed answer (`application/jwt`) is not supported.
+    ///
+    /// A login is refused if the endpoint fails, because the claims would be incomplete. With a
+    /// session store, the claims are renewed the same way at every refresh. A refresh that cannot
+    /// reach the endpoint keeps the claims it has and still renews the tokens, and an answer for
+    /// another subject ends the session. Nothing is asked if the provider does not announce a
+    /// `userinfo_endpoint`, or if the token endpoint issued no access token.
+    #[must_use]
+    pub fn with_userinfo(mut self, userinfo: bool) -> Self {
+        self.userinfo = userinfo;
         self
     }
 

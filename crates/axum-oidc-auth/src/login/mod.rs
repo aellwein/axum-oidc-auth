@@ -79,6 +79,7 @@ mod store;
 #[cfg(feature = "sessions")]
 mod stored;
 mod token_endpoint;
+mod userinfo;
 
 pub use config::{ClientAuth, LoginConfig};
 pub use layer::{OidcLoginLayer, OidcLoginService};

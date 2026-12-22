@@ -82,6 +82,11 @@ pub struct IdpState {
     pub revoke_delay_ms: u64,
     /// Head and body of every request to the revocation endpoint.
     pub revocations: Vec<String>,
+    /// Status line and body that the userinfo endpoint sends. A `200 OK` with the claims of
+    /// `user-1` if not set.
+    pub userinfo_response: Option<(String, String)>,
+    /// Head of every request to the userinfo endpoint.
+    pub userinfos: Vec<String>,
     /// Head and body of every request to the token endpoint.
     pub token_requests: Vec<String>,
     /// The path of every request the provider received.
@@ -173,6 +178,7 @@ impl Idp {
             "token_endpoint": format!("{base}/token"),
             "end_session_endpoint": format!("{base}/logout"),
             "revocation_endpoint": format!("{base}/revoke"),
+            "userinfo_endpoint": format!("{base}/userinfo"),
             "jwks_uri": format!("{base}/jwks"),
         })
         .to_string();
@@ -199,6 +205,18 @@ impl Idp {
                         respond(&mut stream, "200 OK", &discovery);
                     }
                     "/jwks" => respond(&mut stream, "200 OK", &jwks),
+                    "/userinfo" => {
+                        let mut state = shared.lock().unwrap();
+                        state.userinfos.push(head);
+                        let (status, answer) =
+                            state.userinfo_response.clone().unwrap_or_else(|| {
+                                (
+                                    "200 OK".to_string(),
+                                    r#"{"sub":"user-1","email":"info@example.com"}"#.to_string(),
+                                )
+                            });
+                        respond(&mut stream, &status, &answer);
+                    }
                     "/revoke" => {
                         let delay = {
                             let mut state = shared.lock().unwrap();

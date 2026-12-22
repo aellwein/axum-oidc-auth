@@ -125,6 +125,10 @@ pub struct OidcConfiguration {
     /// stored session at logout.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revocation_endpoint: Option<String>,
+    /// Where the claims of a user are asked with the access token. Used by the login flow if
+    /// `LoginConfig::with_userinfo` is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub userinfo_endpoint: Option<String>,
 }
 
 #[cfg(test)]

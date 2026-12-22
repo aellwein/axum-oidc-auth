@@ -207,6 +207,7 @@ pub(super) async fn discover(shared: &Shared) -> Result<OidcConfiguration, Strin
         &doc.token_endpoint,
         &doc.end_session_endpoint,
         &doc.revocation_endpoint,
+        &doc.userinfo_endpoint,
     ]
     .into_iter()
     .flatten()
@@ -594,7 +595,7 @@ where
         Err(e) => return fail(StatusCode::BAD_GATEWAY, &e.to_string()),
     };
     let audience = [config.client_id.clone()];
-    let claims: serde_json::Value = match validate_and_cache_token(
+    let mut claims: serde_json::Value = match validate_and_cache_token(
         &shared.cache,
         &id_token,
         &doc.jwks_uri,
@@ -628,6 +629,27 @@ where
                 StatusCode::UNAUTHORIZED,
                 &format!("The login was refused: {message}"),
             );
+        }
+    }
+    if config.userinfo
+        && let (Some(endpoint), Some(access_token)) =
+            (doc.userinfo_endpoint.as_deref(), access_token.as_deref())
+    {
+        let subject = claims
+            .get("sub")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default();
+        match super::userinfo::fetch(endpoint, access_token, subject).await {
+            Ok(info) => super::userinfo::merge(&mut claims, info),
+            Err(
+                super::userinfo::UserinfoError::Refused(reason)
+                | super::userinfo::UserinfoError::Failed(reason),
+            ) => {
+                return fail(
+                    StatusCode::BAD_GATEWAY,
+                    &format!("The login was refused: {reason}"),
+                );
+            }
         }
     }
     #[cfg(feature = "sessions")]
