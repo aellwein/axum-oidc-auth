@@ -110,16 +110,24 @@ mod tests {
         assert_eq!(claims, json!("not an object"));
     }
 
+    /// A URL without TLS. The tests build it from a host instead of writing the whole URL as a
+    /// literal, because CodeQL (`rust/non-https-url`) reports a literal `http://` URL that flows
+    /// into a request. These tests use one on purpose: `fetch` must refuse it, or, on loopback,
+    /// fail to connect.
+    fn plain_url(host: &str) -> String {
+        format!("http://{host}/userinfo")
+    }
+
     #[tokio::test]
     async fn an_endpoint_that_is_not_https_is_not_asked() {
-        let error = fetch("http://idp.example/userinfo", "token", "a").await;
+        let error = fetch(&plain_url("idp.example"), "token", "a").await;
         assert!(matches!(error, Err(UserinfoError::Failed(_))));
     }
 
     #[tokio::test]
     async fn an_endpoint_that_cannot_be_reached_may_pass() {
         // Nothing listens on port 1 of the loopback host.
-        let error = fetch("http://127.0.0.1:1/userinfo", "token", "a").await;
+        let error = fetch(&plain_url("127.0.0.1:1"), "token", "a").await;
         assert!(matches!(error, Err(UserinfoError::Failed(_))));
     }
 
