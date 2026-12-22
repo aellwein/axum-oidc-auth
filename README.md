@@ -7,10 +7,6 @@
 
 A configurable OIDC (OpenID Connect) authentication layer for [Axum](https://github.com/tokio-rs/axum) web applications. This crate provides JWT token validation with intelligent caching for optimal performance and supports pluggable cache backends.
 
-> This crate is a maintained fork of [`axum-oidc-layer`](https://github.com/adiepenbrock/axum-oidc-layer)
-> by Andreas Diepenbrock. It keeps the bearer token layer and adds a security review's fixes
-> (see the changelog of the pull requests) and a browser login flow. Thanks to the original author.
-
 ## Features
 
 - **Bearer token layer**: validates JWTs against the provider's keys, with issuer, audience,
