@@ -153,6 +153,7 @@ pub(super) struct LoginContext<T> {
 
 /// Why a handler cannot get a session.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum LoginRejection {
     /// There is no session. A browser is sent to the login page and comes back afterwards.
     LoginRequired {

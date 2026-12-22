@@ -63,12 +63,8 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
-use axum_core::{
-    extract::FromRequestParts,
-    response::{IntoResponse, Response},
-};
+use axum_core::extract::FromRequestParts;
 use http::request::Parts;
-use reqwest::StatusCode;
 
 // Module declarations
 pub mod cache;
@@ -84,7 +80,7 @@ pub mod token;
 pub mod validation;
 
 // Public re-exports for convenience
-pub use cache::{ConfigCacheKey, InMemoryCache, JwkCacheKey, JwksCache, TokenCacheKey};
+pub use cache::{InMemoryCache, JwksCache};
 pub use config::{AuthenticationConfigProvider, OidcConfiguration};
 pub use error::OidcError;
 pub use layer::{OidcAuthenticationLayer, OidcAuthenticationService};
@@ -100,58 +96,18 @@ pub struct Claims {
 }
 
 impl<S: Sync> FromRequestParts<S> for Claims {
-    type Rejection = AuthenticationError;
+    type Rejection = OidcError;
 
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
         parts
             .extensions
             .get::<Self>()
             .cloned()
-            .ok_or(AuthenticationError::InvalidToken)
+            .ok_or_else(|| {
+                OidcError::ConfigurationError(
+                    "the authentication layer is not installed for this route, or it was set up for other claims"
+                        .to_string(),
+                )
+            })
     }
 }
-
-/// Legacy authentication error type for backward compatibility.
-///
-/// For new code, prefer using `OidcError` directly.
-#[derive(Debug, Clone)]
-pub enum AuthenticationError {
-    /// Token is invalid or malformed
-    InvalidToken,
-    /// Authorization header is missing
-    MissingToken,
-}
-
-impl std::fmt::Display for AuthenticationError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::InvalidToken => write!(f, "Invalid token"),
-            Self::MissingToken => write!(f, "Missing token"),
-        }
-    }
-}
-
-impl IntoResponse for AuthenticationError {
-    fn into_response(self) -> axum_core::response::Response {
-        let (status, message, challenge) = match self {
-            Self::InvalidToken => (
-                StatusCode::UNAUTHORIZED,
-                "Invalid authorization token",
-                r#"Bearer error="invalid_token""#,
-            ),
-            Self::MissingToken => (
-                StatusCode::UNAUTHORIZED,
-                "Missing authorization token",
-                "Bearer",
-            ),
-        };
-
-        Response::builder()
-            .status(status)
-            .header(http::header::WWW_AUTHENTICATE, challenge)
-            .body(axum_core::body::Body::from(message))
-            .unwrap_or_default()
-    }
-}
-
-impl std::error::Error for AuthenticationError {}

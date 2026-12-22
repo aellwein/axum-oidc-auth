@@ -81,6 +81,11 @@ use axum_oidc_auth::login::{
 };
 use redis::{Script, aio::ConnectionManager};
 
+/// The `redis` crate that this store is built on. [`RedisSessionStore::new`] takes a type of it,
+/// so the version of the crate is part of the API of this crate. Use this re-export to build the
+/// connection with exactly that version.
+pub use redis;
+
 /// The prefix of all keys, if [`RedisSessionStore::with_prefix`] is not used.
 const DEFAULT_PREFIX: &str = "axum-oidc-auth";
 

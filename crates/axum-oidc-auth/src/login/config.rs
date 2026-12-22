@@ -40,6 +40,7 @@ const DEFAULT_REFRESH_LEEWAY: Duration = Duration::from_secs(30);
 
 /// How the client authenticates itself at the token endpoint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum ClientAuth {
     /// HTTP Basic authentication (`client_secret_basic`). Most providers expect this.
     #[default]
