@@ -205,6 +205,19 @@ async fn the_entry_is_one_key_with_an_expiry_under_the_prefix() {
 }
 
 #[tokio::test]
+async fn the_debug_output_shows_the_prefix_and_not_the_connection() {
+    let Some((cache, _, prefix)) = cache("debug").await else {
+        return;
+    };
+
+    let shown = format!("{cache:?}");
+
+    assert!(shown.contains(&prefix));
+    assert!(!shown.contains("manager"));
+    assert!(!shown.contains("127.0.0.1"));
+}
+
+#[tokio::test]
 async fn caches_with_other_prefixes_do_not_see_each_other() {
     let Some(manager) = support::manager().await else {
         return;
