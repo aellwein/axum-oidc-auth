@@ -29,8 +29,9 @@
 //!   refresh. After the session ends, the user logs in again, which is silent as long as the
 //!   provider session lasts.
 //! * Logging out ends the session of this application and, if the provider announces an
-//!   end session endpoint, the session at the provider. Logout by `GET` can be triggered by
-//!   any site, which at most logs the user out.
+//!   end session endpoint, the session at the provider. With a session store it also revokes
+//!   the tokens of the session at the provider, if that announces a revocation endpoint.
+//!   Logout by `GET` can be triggered by any site, which at most logs the user out.
 //!
 //! # Example
 //!
@@ -70,6 +71,8 @@ mod flow;
 mod layer;
 #[cfg(feature = "sessions")]
 mod refresh;
+#[cfg(feature = "sessions")]
+mod revoke;
 mod session;
 #[cfg(feature = "sessions")]
 mod store;

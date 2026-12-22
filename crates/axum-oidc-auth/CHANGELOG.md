@@ -14,8 +14,11 @@ All notable changes to axum-oidc-auth are listed here, newest first. The format 
 - `LoginConfig::with_authorization_param` adds a parameter of the provider to the authorization request, for example Google's `access_type=offline`, which Google needs to issue a refresh token. The parameters that the flow sets itself cannot be changed.
 - `tracing` is an optional dependency of the `sessions` feature. The layer logs a failed refresh at warn level, without tokens.
 
+- The logout of a stored session revokes its refresh token and its access token at the provider (RFC 7009), if the provider announces a `revocation_endpoint`. The session is deleted first, the revocation has a time limit of 5 seconds, and a failure is only logged. `LoginConfig::with_token_revocation(false)` switches it off.
+
 ### Changed
 
+- **Breaking:** `OidcConfiguration` has the new optional field `revocation_endpoint`. Code that builds the struct with a literal has to set it (`None` is fine).
 - `LoginConfig::with_session_max_age` is the absolute lifetime of a stored session, and defaults to 6 hours with a store. Without a store it stays at 30 minutes.
 - When the token request of a login fails, the page names a general reason, for example "the provider refused the request", and no longer the HTTP status or the text of a transport error. Nothing the provider sent is shown.
 

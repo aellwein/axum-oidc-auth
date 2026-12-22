@@ -206,6 +206,7 @@ pub(super) async fn discover(shared: &Shared) -> Result<OidcConfiguration, Strin
         &doc.authorization_endpoint,
         &doc.token_endpoint,
         &doc.end_session_endpoint,
+        &doc.revocation_endpoint,
     ]
     .into_iter()
     .flatten()
@@ -413,22 +414,47 @@ async fn exchange_code(
 pub(super) async fn request_tokens(
     config: &LoginConfig,
     token_endpoint: &str,
-    mut form: Vec<(&str, &str)>,
+    form: Vec<(&str, &str)>,
 ) -> Result<TokenResponse, TokenEndpointError> {
-    let basic;
-    let mut basic_auth = None;
-    match (&config.client_secret, config.client_auth) {
-        (Some(secret), ClientAuth::Basic) => {
-            basic = (form_encode(&config.client_id), form_encode(secret));
-            basic_auth = Some((basic.0.as_str(), basic.1.as_str()));
+    let request = ClientRequest::new(config, form);
+    post_form(
+        token_endpoint,
+        &request.form,
+        request.basic_auth(),
+        MAX_TOKEN_RESPONSE_BYTES,
+    )
+    .await
+}
+
+/// A form for the token endpoint or the revocation endpoint, with the authentication of the
+/// client added the way the configuration says.
+pub(super) struct ClientRequest<'a> {
+    pub form: Vec<(&'a str, &'a str)>,
+    /// The ID and the secret for HTTP Basic, already encoded.
+    basic: Option<(String, String)>,
+}
+
+impl<'a> ClientRequest<'a> {
+    pub(super) fn new(config: &'a LoginConfig, mut form: Vec<(&'a str, &'a str)>) -> Self {
+        let mut basic = None;
+        match (&config.client_secret, config.client_auth) {
+            (Some(secret), ClientAuth::Basic) => {
+                basic = Some((form_encode(&config.client_id), form_encode(secret)));
+            }
+            (Some(secret), ClientAuth::Post) => {
+                form.push(("client_id", config.client_id.as_str()));
+                form.push(("client_secret", secret.as_str()));
+            }
+            (None, _) => form.push(("client_id", config.client_id.as_str())),
         }
-        (Some(secret), ClientAuth::Post) => {
-            form.push(("client_id", config.client_id.as_str()));
-            form.push(("client_secret", secret.as_str()));
-        }
-        (None, _) => form.push(("client_id", config.client_id.as_str())),
+        Self { form, basic }
     }
-    post_form(token_endpoint, &form, basic_auth, MAX_TOKEN_RESPONSE_BYTES).await
+
+    pub(super) fn basic_auth(&self) -> Option<(&str, &str)> {
+        self.basic
+            .as_ref()
+            .map(|(user, password)| (user.as_str(), password.as_str()))
+    }
 }
 
 /// Checks what only the login flow can check about an ID token, after its signature, issuer,
@@ -721,17 +747,28 @@ async fn start_stored_session(
 
 /// Ends the session of the request on this side and returns the ID token it holds, which the
 /// provider wants as a hint to end its own session.
-async fn end_session_of<T: DeserializeOwned>(
-    config: &LoginConfig,
-    headers: &HeaderMap,
-) -> Option<String> {
+async fn end_session_of<T: DeserializeOwned>(config: &LoginConfig, headers: &HeaderMap) -> Ended {
     #[cfg(feature = "sessions")]
     if let Some(store) = config.session_store.as_deref() {
-        let hint = stored::id_token_hint(config, store, headers).await;
-        stored::delete(config, store, headers).await;
-        return hint;
+        let (id_token_hint, tokens) = stored::end(config, store, headers).await;
+        return Ended {
+            id_token_hint,
+            tokens,
+        };
     }
-    read_session::<T>(config, headers).and_then(|session| session.id_token_hint)
+    Ended {
+        id_token_hint: read_session::<T>(config, headers).and_then(|session| session.id_token_hint),
+        #[cfg(feature = "sessions")]
+        tokens: None,
+    }
+}
+
+/// What a session that was ended leaves behind for the logout.
+struct Ended {
+    id_token_hint: Option<String>,
+    /// The tokens of a stored session, to be revoked at the provider.
+    #[cfg(feature = "sessions")]
+    tokens: Option<Tokens>,
 }
 
 /// Ends the session: clears the session cookie, and sends the browser to the provider's end
@@ -746,17 +783,22 @@ where
         &config.session_cookie_name(),
         config.secure_cookies,
     )];
-    let hint = end_session_of::<T>(config, headers).await;
+    let ended = end_session_of::<T>(config, headers).await;
+    let hint = ended.id_token_hint;
 
     let landing = reqwest::Url::parse(&config.redirect_uri)
         .and_then(|base| base.join(&config.post_logout_redirect))
         .map_or_else(|_| "/".to_string(), String::from);
 
+    let doc = discover(shared).await.ok();
+    // The session is gone already. The provider is told that its tokens are not needed any more,
+    // as far as it can be, and a failure does not hold up the logout.
+    #[cfg(feature = "sessions")]
+    if let (Some(tokens), Some(doc)) = (ended.tokens, doc.as_ref()) {
+        super::revoke::revoke_tokens(config, doc, tokens).await;
+    }
     // Without the provider's logout endpoint, only this application's session ends.
-    let end_session = discover(shared)
-        .await
-        .ok()
-        .and_then(|doc| doc.end_session_endpoint);
+    let end_session = doc.and_then(|doc| doc.end_session_endpoint);
     let Some(end_session) = end_session else {
         let local = if config.post_logout_redirect.starts_with('/') {
             config.post_logout_redirect.as_str()

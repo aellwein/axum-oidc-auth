@@ -121,6 +121,10 @@ pub struct OidcConfiguration {
     /// Where the browser is sent to end the provider session. Used by the login flow.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end_session_endpoint: Option<String>,
+    /// Where tokens are revoked (RFC 7009). Used by the login flow to revoke the tokens of a
+    /// stored session at logout.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revocation_endpoint: Option<String>,
 }
 
 #[cfg(test)]

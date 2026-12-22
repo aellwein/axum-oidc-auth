@@ -269,13 +269,18 @@ pub(super) async fn into_session<T: DeserializeOwned>(
     })
 }
 
-/// The ID token hint of the session of this request, for the logout.
-pub(super) async fn id_token_hint(
+/// Ends the session of this request for the logout: deletes it, and returns the ID token hint
+/// and the tokens it held. A store that fails is not an error here, the cookie is cleared anyway.
+pub(super) async fn end(
     config: &LoginConfig,
     store: &dyn SessionStore,
     headers: &HeaderMap,
-) -> Option<String> {
-    load_record(config, store, headers).await?.2.id_token_hint
+) -> (Option<String>, Option<Tokens>) {
+    let record = load_record(config, store, headers)
+        .await
+        .map(|(_, _, record)| record);
+    delete(config, store, headers).await;
+    record.map_or((None, None), |record| (record.id_token_hint, record.tokens))
 }
 
 /// Deletes the session of this request, if it has one. A store that fails is not an error here,

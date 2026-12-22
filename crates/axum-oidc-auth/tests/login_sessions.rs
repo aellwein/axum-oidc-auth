@@ -741,3 +741,241 @@ async fn a_record_that_cannot_be_opened_is_no_session_and_is_deleted() {
     assert!(is_redirect_to_login(&response));
     assert_eq!(deletes.load(Ordering::SeqCst), 1);
 }
+
+// ---- revoking the tokens at logout ---------------------------------------------------------
+
+fn revocations(idp: &Idp) -> Vec<String> {
+    idp.state.lock().unwrap().revocations.clone()
+}
+
+/// A provider whose logins give a refresh token.
+fn idp_with_refresh_token() -> Idp {
+    let idp = Idp::start();
+    idp.state.lock().unwrap().refresh_token = Some("refresh-0".to_string());
+    idp
+}
+
+#[tokio::test]
+async fn a_logout_revokes_the_refresh_token_and_the_access_token_at_the_provider() {
+    let idp = idp_with_refresh_token();
+    let store = Arc::new(InMemorySessionStore::new());
+    let mut svc = service(store_config(&idp, &store));
+    let cookie = session_cookie(&mut svc, &idp).await;
+
+    let response = get(&mut svc, "/auth/logout", &[&cookie]).await;
+
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    let sent = revocations(&idp);
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    // The refresh token goes first, because it is the one that can get new tokens.
+    assert!(sent[0].contains("token=refresh-0"), "{}", sent[0]);
+    assert!(
+        sent[0].contains("token_type_hint=refresh_token"),
+        "{}",
+        sent[0]
+    );
+    assert!(sent[1].contains("token=access&"), "{}", sent[1]);
+    assert!(
+        sent[1].contains("token_type_hint=access_token"),
+        "{}",
+        sent[1]
+    );
+    // The client authenticates, as at the token endpoint.
+    assert!(
+        sent[0]
+            .to_ascii_lowercase()
+            .contains("authorization: basic ")
+    );
+    assert!(store.load(&key_of(&cookie)).await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn a_client_that_sends_its_secret_in_the_form_does_so_for_the_revocation_too() {
+    let idp = idp_with_refresh_token();
+    let store = Arc::new(InMemorySessionStore::new());
+    let mut svc = service(
+        store_config(&idp, &store).with_client_auth(axum_oidc_auth::login::ClientAuth::Post),
+    );
+    let cookie = session_cookie(&mut svc, &idp).await;
+
+    get(&mut svc, "/auth/logout", &[&cookie]).await;
+
+    let sent = revocations(&idp);
+    assert!(
+        sent[0].contains("client_secret=client-secret-for-tests"),
+        "{}",
+        sent[0]
+    );
+    assert!(
+        sent[0].contains(&format!("client_id={CLIENT_ID}")),
+        "{}",
+        sent[0]
+    );
+    assert!(
+        !sent[0].to_ascii_lowercase().contains("authorization:"),
+        "{}",
+        sent[0]
+    );
+}
+
+#[tokio::test]
+async fn a_public_client_names_itself_without_a_secret() {
+    let idp = idp_with_refresh_token();
+    let store = Arc::new(InMemorySessionStore::new());
+    let config = LoginConfig::new(
+        &idp.base,
+        CLIENT_ID,
+        "http://127.0.0.1:3000/auth/callback",
+        SECRET,
+    )
+    .unwrap()
+    .with_session_store(store.clone());
+    let mut svc = service(config);
+    let cookie = session_cookie(&mut svc, &idp).await;
+
+    get(&mut svc, "/auth/logout", &[&cookie]).await;
+
+    let sent = revocations(&idp);
+    assert_eq!(sent.len(), 2);
+    assert!(
+        sent[0].contains(&format!("client_id={CLIENT_ID}")),
+        "{}",
+        sent[0]
+    );
+    assert!(!sent[0].contains("client_secret"), "{}", sent[0]);
+}
+
+#[tokio::test]
+async fn without_a_refresh_token_only_the_access_token_is_revoked() {
+    let idp = Idp::start();
+    let store = Arc::new(InMemorySessionStore::new());
+    let mut svc = service(store_config(&idp, &store));
+    let cookie = session_cookie(&mut svc, &idp).await;
+
+    get(&mut svc, "/auth/logout", &[&cookie]).await;
+
+    let sent = revocations(&idp);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert!(
+        sent[0].contains("token_type_hint=access_token"),
+        "{}",
+        sent[0]
+    );
+}
+
+#[tokio::test]
+async fn nothing_is_revoked_when_there_are_no_tokens_or_no_session() {
+    // The provider issued no access token and no refresh token.
+    let idp = Idp::start();
+    idp.state.lock().unwrap().omit_access_token = true;
+    let store = Arc::new(InMemorySessionStore::new());
+    let mut svc = service(store_config(&idp, &store));
+    let cookie = session_cookie(&mut svc, &idp).await;
+    get(&mut svc, "/auth/logout", &[&cookie]).await;
+    assert!(revocations(&idp).is_empty());
+
+    // A logout without a session, and with a cookie that names none.
+    let idp = idp_with_refresh_token();
+    let mut svc = service(store_config(&idp, &store));
+    get(&mut svc, "/auth/logout", &[]).await;
+    get(&mut svc, "/auth/logout", &["oidc-session=never-issued"]).await;
+    assert!(revocations(&idp).is_empty());
+}
+
+#[tokio::test]
+async fn a_session_in_a_cookie_has_no_tokens_to_revoke() {
+    let idp = idp_with_refresh_token();
+    let mut svc = service(config_for(&idp));
+    let cookie = session_cookie(&mut svc, &idp).await;
+
+    let response = get(&mut svc, "/auth/logout", &[&cookie]).await;
+
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert!(revocations(&idp).is_empty());
+}
+
+#[tokio::test]
+async fn the_revocation_can_be_switched_off() {
+    let idp = idp_with_refresh_token();
+    let store = Arc::new(InMemorySessionStore::new());
+    let mut svc = service(store_config(&idp, &store).with_token_revocation(false));
+    let cookie = session_cookie(&mut svc, &idp).await;
+
+    get(&mut svc, "/auth/logout", &[&cookie]).await;
+
+    assert!(revocations(&idp).is_empty());
+    assert!(store.load(&key_of(&cookie)).await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn a_provider_that_refuses_the_revocation_does_not_stop_the_logout() {
+    let idp = idp_with_refresh_token();
+    idp.state.lock().unwrap().revoke_response = Some((
+        "503 Service Unavailable".to_string(),
+        r#"{"error":"temporarily_unavailable"}"#.to_string(),
+    ));
+    let store = Arc::new(InMemorySessionStore::new());
+    let mut svc = service(store_config(&idp, &store));
+    let cookie = session_cookie(&mut svc, &idp).await;
+
+    let response = get(&mut svc, "/auth/logout", &[&cookie]).await;
+
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    let target = response.headers()[header::LOCATION]
+        .to_str()
+        .unwrap()
+        .to_string();
+    assert!(
+        target.starts_with(&format!("{}/logout?", idp.base)),
+        "{target}"
+    );
+    assert!(store.load(&key_of(&cookie)).await.unwrap().is_none());
+    assert_eq!(revocations(&idp).len(), 2, "both tokens are tried");
+    assert!(is_redirect_to_login(
+        &get(&mut svc, "/me", &[&cookie]).await
+    ));
+}
+
+#[tokio::test]
+async fn a_provider_that_is_too_slow_to_revoke_does_not_hold_up_the_logout() {
+    let idp = idp_with_refresh_token();
+    idp.state.lock().unwrap().revoke_delay_ms = 8000;
+    let store = Arc::new(InMemorySessionStore::new());
+    let mut svc = service(store_config(&idp, &store));
+    let cookie = session_cookie(&mut svc, &idp).await;
+
+    let started = std::time::Instant::now();
+    let response = get(&mut svc, "/auth/logout", &[&cookie]).await;
+
+    assert!(
+        started.elapsed() < Duration::from_secs(7),
+        "{:?}",
+        started.elapsed()
+    );
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert!(store.load(&key_of(&cookie)).await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn the_session_is_gone_before_the_provider_is_asked() {
+    // A store that fails the load after the first one cannot show the order, so the check is
+    // that the cookie does not work while the provider is still busy with the revocation.
+    let idp = idp_with_refresh_token();
+    idp.state.lock().unwrap().revoke_delay_ms = 500;
+    let store = Arc::new(InMemorySessionStore::new());
+    let mut svc = service(store_config(&idp, &store));
+    let cookie = session_cookie(&mut svc, &idp).await;
+    let mut other = svc.clone();
+    let cookie_of_other = cookie.clone();
+
+    let logout =
+        tokio::spawn(async move { get(&mut svc, "/auth/logout", &[&cookie]).await.status() });
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    let during = get(&mut other, "/me", &[&cookie_of_other]).await;
+
+    assert!(
+        is_redirect_to_login(&during),
+        "the session lived on during the revocation"
+    );
+    assert_eq!(logout.await.unwrap(), StatusCode::SEE_OTHER);
+}

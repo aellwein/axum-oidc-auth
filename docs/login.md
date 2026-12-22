@@ -79,7 +79,12 @@ Without `with_session_store` nothing changes: the stateless cookie is used.
 - The cookie holds only a random identifier of 256 bits. The claims and the tokens are in the
   store, encrypted with the key derived from your session secret. The store key is a hash of
   the identifier, so someone who reads the store gets neither tokens nor usable cookies.
-- A session can be revoked. The logout deletes it, and a cookie that was kept is dead.
+- A session can be revoked. The logout deletes it, and a cookie that was kept is dead. The
+  logout also revokes the refresh token and the access token at the provider (RFC 7009), if the
+  provider announces a `revocation_endpoint`, so that they are not good for anything after the
+  logout. A provider that is down or slow cannot hold up the logout: the revocation has a time
+  limit of 5 seconds, and a failure is only logged. `with_token_revocation(false)` switches it
+  off, for a provider that revokes more than you want, such as every session of the user.
 - Every login gets a new identifier, and ends the session that the browser had before.
 - A session ends at its absolute limit (`with_session_max_age`, 6 hours by default with a store),
   or when it has not been used for the idle timeout (`with_session_idle_timeout`, 30 minutes by
