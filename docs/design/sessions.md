@@ -1,0 +1,314 @@
+# Server-side sessions and refresh tokens
+
+Status: design agreed, not implemented yet. The decisions of the review are in the text, and
+the list of later work is at the end.
+
+## Why
+
+The browser login keeps the session in an encrypted cookie. That is simple, but it has limits that
+the README lists:
+
+- The session cannot be revoked before it ends.
+- Access and refresh tokens are not kept, so the application cannot call APIs for the user, and
+  the session cannot be renewed. After `session_max_age` the user logs in again.
+- A refresh token does not fit in the cookie. The cookie is limited to about 4 KB, the claims and
+  the ID token hint already use much of it, and a cookie that holds a long-lived credential is a
+  worse target than an opaque session ID.
+
+This note adds server-side sessions behind a `SessionStore` trait, and uses them to keep tokens and
+to refresh them.
+
+## Goals and non-goals
+
+Goals:
+
+- A new cargo feature `sessions` (implies `login`) with the trait, an in-memory store, token
+  storage, the refresh grant and handler access to the access token.
+- No new mandatory dependency, and no dependency on a session crate such as `tower-sessions`.
+- The stateless cookie stays the behavior unless a store is configured. Enabling the feature must
+  not change an application that does not call `with_session_store`.
+- Safe with rotating refresh tokens, also when several requests, or several instances, refresh the
+  same session at the same time.
+
+Non-goals for the first step: refresh token revocation at logout (RFC 7009), back-channel logout,
+Redis or SQL stores, calling the userinfo endpoint. The trait leaves room for them.
+
+## Public API
+
+```rust
+// Configuration (feature `sessions`).
+LoginConfig::with_session_store(store: Arc<dyn SessionStore>) -> Self
+LoginConfig::with_session_idle_timeout(d: Duration) -> Self   // default 30 minutes
+LoginConfig::with_session_max_age(d: Duration) -> Self        // existing; the absolute limit
+LoginConfig::with_refresh_leeway(d: Duration) -> Self         // default 30 seconds
+LoginConfig::with_authorization_param(k: &str, v: &str) -> Self // for example access_type=offline
+
+// Handlers.
+Session<T>::access_token(&self) -> Result<&str, AccessTokenError>
+Session<T>::access_token_expires_at(&self) -> Option<u64>
+Session<T>::has_refresh_token(&self) -> bool                  // never the token itself
+
+#[non_exhaustive]
+pub enum AccessTokenError {
+    /// The provider issued no access token.
+    NotIssued,
+    /// The token expired and the session has no refresh token.
+    Expired,
+    /// The token expired and the last refresh failed for a reason that may pass.
+    RefreshFailed(RefreshFailure),
+}
+#[non_exhaustive]
+pub enum RefreshFailure { Network, Timeout, ProviderError { status: Option<u16> } }
+
+// Stores.
+pub trait SessionStore { ... }                                // see below
+pub struct InMemorySessionStore                               // the built-in store
+```
+
+`with_session_max_age` keeps its name. Without a store it is the lifetime of the cookie, as today.
+With a store it is the absolute lifetime of the session, whatever the refreshes do. The default with
+a store is 6 hours. `Session::expires_at` is the time the session ends.
+
+The refresh token is never handed to handlers. Only the layer uses it.
+
+An application asks for a refresh token with the scope `offline_access` (Keycloak, Authentik,
+Entra ID) through `with_scopes`, or with `access_type=offline` and `prompt=consent` (Google)
+through `with_authorization_param`. The README gets a short table per provider.
+
+## The store trait
+
+The store is a dumb key-value store with an expiry and a version. It never sees tokens in clear
+text, because the layer encrypts every record before it hands it over.
+
+```rust
+pub type StoreFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, StoreError>> + Send + 'a>>;
+
+pub struct StoredSession { pub data: Vec<u8>, pub version: u64 }
+
+pub enum ReplaceOutcome { Replaced { version: u64 }, VersionConflict, NotFound }
+
+pub trait SessionStore: Send + Sync + 'static {
+    /// Stores a new session. Fails if the key exists.
+    fn create(&self, key: &str, session: NewSession) -> StoreFuture<'_, ()>;
+    fn load(&self, key: &str) -> StoreFuture<'_, Option<StoredSession>>;
+    /// Replaces the data if the stored version is `expected_version`. Keeps the expiry.
+    /// Never creates a session that is gone.
+    fn replace(&self, key: &str, expected_version: u64, data: Vec<u8>)
+        -> StoreFuture<'_, ReplaceOutcome>;
+    fn delete(&self, key: &str) -> StoreFuture<'_, ()>;
+    /// Sets the expiry to `ttl` from now. Returns false if the session is gone or expired.
+    fn extend(&self, key: &str, ttl: Duration) -> StoreFuture<'_, bool>;
+}
+
+#[non_exhaustive]
+pub struct NewSession { pub data: Vec<u8>, pub ttl: Duration }
+```
+
+Decisions:
+
+- **Boxed futures**, so the store is a trait object (`Arc<dyn SessionStore>`) and the layer needs
+  no extra type parameter. The existing `JwksCache` is synchronous and cannot serve Redis or SQL.
+- **Version instead of a lock** across instances. `replace` is a compare-and-set, so a Redis store
+  can use a script and an SQL store an `UPDATE ... WHERE version = ?`.
+- **`replace` never resurrects** a session. A logout on one instance cannot be undone by a refresh
+  that finishes later on another.
+- **`NewSession` is `#[non_exhaustive]`**, so back-channel logout can add an index (a hash of `sub`
+  and `sid`) later without breaking stores.
+- The store key is the SHA-256 of the session ID, hex encoded. The cookie holds the ID. Someone who
+  reads the store cannot build a valid cookie from it.
+
+## The record
+
+Serialized as JSON, then encrypted with the existing AES-256-GCM `SealingKey`, with the purpose
+`session-record:<key>`. The purpose is the associated data, so a record cannot be copied to another
+key, and a record cannot be used as a cookie.
+
+```rust
+struct SessionRecord {
+    v: u8,                       // format version
+    claims: serde_json::Value,   // T, as serialized at login or at the last refresh
+    id_token_hint: Option<String>,
+    created_at: u64,
+    last_seen: u64,
+    ends_at: u64,                // absolute limit
+    tokens: Option<Tokens>,
+}
+struct Tokens {
+    access_token: String,
+    access_expires_at: Option<u64>,   // from expires_in, None if the provider omits it
+    refresh_token: Option<String>,
+    scope: Option<String>,
+}
+```
+
+`Debug` for both structs redacts the tokens.
+
+## The cookie
+
+The session cookie keeps its name and flags (`__Host-` prefix over HTTPS, `HttpOnly`,
+`SameSite=Lax`). Its value is the session ID: 32 random bytes from `aws-lc-rs`, base64url encoded.
+The ID is unguessable, so the cookie is not encrypted. The cookie of the stateless mode has another
+format and is ignored in store mode, so switching modes logs everybody out once.
+
+## Request flow
+
+For a request that is not a login route:
+
+1. Read the cookie and compute the store key. No cookie or no record means no session.
+2. Decrypt the record. A record that fails to open, or that is past `ends_at`, is deleted and
+   treated as no session.
+3. If the record has a refresh token and the access token ends within the leeway (or `expires_in`
+   is unknown and the token is past its lifetime), refresh. See below.
+4. Slide the idle timeout: if more than a quarter of it has passed since `last_seen`, call `extend`
+   and `replace` with the new `last_seen`. This limits the writes to a few per idle period.
+5. Put the session in the request extensions, as today.
+
+## Refresh
+
+Runs under a per-session lock. The lock is an in-process map from key to
+`Weak<tokio::sync::Mutex<()>>`, pruned when new locks are created. The lock makes the requests of one
+process wait for one refresh. The version check covers other processes.
+
+```text
+lock(key)
+record = load(key)                      // may differ from the one we started with
+if gone                      -> no session
+if record is fresh now       -> use it (someone else refreshed)
+response = refresh grant (refresh_token)
+match response:
+  ok       -> validate, build the new record
+              replace(key, record.version, new)
+                Replaced        -> use the new record
+                VersionConflict -> load again and use that record (another instance won)
+                NotFound        -> no session (logged out meanwhile)
+  refused  -> load(key) once more
+                version changed -> use that record
+                same            -> delete(key), no session
+  failed   -> keep the record, serve the request with it, see "Transient failure"
+```
+
+Details:
+
+- **The grant** is `grant_type=refresh_token` with the same client authentication as the code
+  exchange. No `scope` is sent, so the provider keeps the granted scopes.
+- **Rotation.** If the response has a new refresh token it replaces the old one. If it has none,
+  the old one stays.
+- **ID token.** Optional in the response. If present it is validated like the one at login (signature,
+  issuer, audience, `exp`, `nbf`), without the nonce, and its `sub` must equal the session's. Then
+  the claims in the record are replaced. If absent, the claims stay.
+- **Session end.** A refreshed session never lives beyond `ends_at`. If the provider reports a
+  refresh token lifetime (`refresh_expires_in`, as Keycloak does), `ends_at` is the earlier of the two.
+- **Refused grant.** `invalid_grant`, and any other error code except `server_error`,
+  `temporarily_unavailable` and the codes that blame the client (`invalid_client`,
+  `invalid_request`, `unauthorized_client`, `unsupported_grant_type`, `invalid_scope`). Keycloak and
+  Rauthy do not always answer `invalid_grant`, which is why unknown codes count as refused.
+- **After a refused grant** a browser `GET` is sent to the login and everything else gets 401, as
+  for a missing session.
+- **Errors need structure.** `fetch::post_form_limited` returns a `String` and drops the body of an
+  error response. The refresh needs the HTTP status and the `error` field, so it gets its own error
+  type, `TokenEndpointError`, with the variants `Transport`, `Timeout`, `Status { status, error }`
+  and `Malformed`. The login callback uses it too, so a failed code exchange can say why in the logs
+  without showing it to the user.
+
+### Transient failure
+
+A network error, a timeout, a `5xx` or `server_error` is not a refused grant, so the session stays.
+The request is served with the session as it is, and the failure is not hidden:
+
+- `Session::access_token()` returns `Err(AccessTokenError::RefreshFailed(..))` once the token has
+  expired, so a handler can tell a provider outage from a token that was never issued, and decide
+  what to do: retry, show a message, or answer `503`.
+- The identity claims stay valid until `ends_at`, so pages that need no API call keep working.
+- The layer logs the failure at warn level, with the reason and without any token.
+- The next request tries again. The retries are throttled: after a failure the layer does not call
+  the provider again for a few seconds (5 by default), so an outage does not turn into a stream of
+  token requests.
+
+## Login and logout
+
+At the callback:
+
+- Parse `access_token`, `refresh_token`, `expires_in`, `scope` and `refresh_expires_in` as well as
+  the ID token. Validate the ID token as today.
+- Create a new session ID, so a session ID that the browser had before can never carry over. If the
+  request has a session cookie, delete the old record.
+- A provider that sends no refresh token is allowed. The session then lasts until `ends_at` and the
+  layer logs at info level that it cannot be refreshed.
+
+At logout: delete the record under the session lock, clear the cookie, and end the session at the
+provider as today. Revoking the refresh token (RFC 7009) is a later step. It needs the
+`revocation_endpoint` in `OidcConfiguration`.
+
+## The in-memory store
+
+- A `HashMap` behind a `std::sync::Mutex`, holding at most 10,000 sessions by default. When it is
+  full, expired sessions go first, then the one that ends soonest. A warning is logged.
+- No background task, so the store does not need a runtime. Expired sessions are dropped when they
+  are read and in a sweep after every 256 inserts.
+- It is correct for one instance. After a restart everybody logs in again. With several instances
+  users are logged out at random. The documentation says so in the first paragraph.
+
+## Dependencies
+
+- `tokio` with the `sync` feature only, optional, enabled by `sessions`, for the lock. It is
+  already in the tree through `reqwest`.
+- Random IDs come from `aws-lc-rs`, which `login` already uses. No other new dependency.
+
+## Security notes
+
+- The store holds ciphertext only, and its keys are hashes. A leaked Redis or database does not
+  leak refresh tokens or usable session IDs.
+- Refresh tokens never reach handlers, logs or `Debug` output.
+- A compare-and-set on every write keeps a stale refresh, or a refresh on another instance, from
+  undoing a logout.
+- A new ID at every login prevents session fixation.
+- The absolute limit holds however often the session is refreshed.
+
+## Tests
+
+Extend the mock identity provider in `tests/common` with: the refresh grant, rotation on and off,
+a response without ID token, `invalid_grant`, `server_error`, and a delay.
+
+- Login stores tokens, the cookie holds only an ID, and a stateless cookie is ignored in store mode.
+- Refresh before expiry, with and without rotation, with and without ID token, with a `sub` that
+  does not match (refused).
+- Ten parallel requests on an expired session cause exactly one refresh at the provider.
+- Two layers with one store, as two instances: one refresh wins, the other follows through the
+  version conflict.
+- Refused grant deletes the session. A refused grant after another request rotated the token does not.
+- Logout during a refresh leaves the session deleted.
+- A transient failure (network error, `503`, `server_error`) keeps the session, serves the request,
+  makes `access_token()` return `RefreshFailed` once the token has expired, and is not retried
+  within the throttle window.
+- An ID token whose `at_hash` does not match the access token is refused at login and at refresh,
+  and a matching one is accepted, for SHA-256, SHA-384 and SHA-512 algorithms.
+- The absolute limit, the idle timeout, and the throttled `extend`.
+- Store conformance: one test function over `dyn SessionStore` that every store must pass, so a
+  Redis store later runs the same checks.
+
+## Compatibility and release
+
+- Without `sessions`, or with it and no store, nothing changes. The new `Session` accessors exist
+  with the feature only.
+- A minor release, with a changelog entry, a README section and a provider table for refresh tokens.
+  `SECURITY.md` lists what the store protects and what it does not.
+
+## Decisions of the review
+
+- The core design is agreed: store trait, encrypted records, hashed keys, version-checked writes.
+- `TokenEndpointError` is our own structured error.
+- A transient refresh failure serves the request and reports the failure through
+  `AccessTokenError`.
+- Defaults: 6 hours absolute limit, 30 minutes idle timeout.
+- The `at_hash` claim of an ID token is checked against the access token whenever the ID token has
+  it, at login and at every refresh. The hash algorithm follows the `alg` of the ID token (SHA-256
+  for `RS256`, `ES256` and `PS256`, SHA-384 for the `*384` algorithms, SHA-512 for `*512`). A
+  mismatch refuses the login or the refresh.
+
+## Later (TODO)
+
+- **Userinfo** after a login or a refresh, to renew claims the ID token does not carry.
+- Revoking the refresh token at logout (RFC 7009), with `revocation_endpoint` in
+  `OidcConfiguration`.
+- Back-channel logout, which needs an index by `sub` and `sid` in the store.
+- A Redis store, as a separate crate.
