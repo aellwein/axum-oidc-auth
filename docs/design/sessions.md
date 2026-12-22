@@ -41,7 +41,7 @@ LoginConfig::with_session_store(store: Arc<dyn SessionStore>) -> Self
 LoginConfig::with_session_idle_timeout(d: Duration) -> Self   // default 30 minutes
 LoginConfig::with_session_max_age(d: Duration) -> Self        // existing; the absolute limit
 LoginConfig::with_refresh_leeway(d: Duration) -> Self         // default 30 seconds
-LoginConfig::with_authorization_param(k: &str, v: &str) -> Self // for example access_type=offline
+LoginConfig::with_authorization_param(k: &str, v: &str) -> Self // for example access_type=offline (next step)
 
 // Handlers.
 Session<T>::access_token(&self) -> Result<&str, AccessTokenError>
@@ -159,8 +159,10 @@ For a request that is not a login route:
    treated as no session.
 3. If the record has a refresh token and the access token ends within the leeway (or `expires_in`
    is unknown and the token is past its lifetime), refresh. See below.
-4. Slide the idle timeout: if more than a quarter of it has passed since `last_seen`, call `extend`
-   and `replace` with the new `last_seen`. This limits the writes to a few per idle period.
+4. Note the use: if more than a quarter of the idle timeout has passed since `last_seen`, `replace`
+   the record with the new `last_seen`. This limits the writes to a few per idle period. The store
+   lifetime stays the absolute lifetime and the layer checks the idle timeout itself, so there is
+   one expiry to keep right. `extend` is not used by the layer.
 5. Put the session in the request extensions, as today.
 
 ## Refresh
@@ -201,7 +203,16 @@ Details:
 - **Refused grant.** `invalid_grant`, and any other error code except `server_error`,
   `temporarily_unavailable` and the codes that blame the client (`invalid_client`,
   `invalid_request`, `unauthorized_client`, `unsupported_grant_type`, `invalid_scope`). Keycloak and
-  Rauthy do not always answer `invalid_grant`, which is why unknown codes count as refused.
+  Rauthy do not always answer `invalid_grant`, which is why unknown codes count as refused. A
+  `5xx` and a `429` are never a refusal. An error without a code counts as refused only for a plain
+  `400`, which is what the standard says for `invalid_grant`.
+- **An ID token that is not acceptable** (signature, issuer, audience, times, another subject, a
+  wrong `at_hash`) ends the session like a refusal, because what the provider sent cannot be
+  trusted. If the keys cannot be fetched, that is a failure that may pass.
+- **The subject** is kept in the record as `sub`, because the claims type of the application need
+  not have such a field.
+- **`refresh_expires_in`** of 0 is how Keycloak says that an offline token has no end, so it caps
+  nothing.
 - **After a refused grant** a browser `GET` is sent to the login and everything else gets 401, as
   for a missing session.
 - **Errors need structure.** `fetch::post_form_limited` returns a `String` and drops the body of an

@@ -24,8 +24,10 @@
 //!   in a store instead, see `LoginConfig::with_session_store`: it can then be revoked, and the
 //!   logout ends it for good.
 //! * Without a store, access and refresh tokens are not kept. With one, the access token is kept
-//!   and handlers can use it, but it is not refreshed yet. After the session ends, the user logs
-//!   in again, which is silent as long as the provider session lasts.
+//!   and handlers can use it, and the layer refreshes it before it expires if the provider issued
+//!   a refresh token. The claims are renewed only if the provider sends an ID token with the
+//!   refresh. After the session ends, the user logs in again, which is silent as long as the
+//!   provider session lasts.
 //! * Logging out ends the session of this application and, if the provider announces an
 //!   end session endpoint, the session at the provider. Logout by `GET` can be triggered by
 //!   any site, which at most logs the user out.
@@ -66,6 +68,8 @@ mod cookie;
 mod crypto;
 mod flow;
 mod layer;
+#[cfg(feature = "sessions")]
+mod refresh;
 mod session;
 #[cfg(feature = "sessions")]
 mod store;
@@ -76,7 +80,7 @@ mod token_endpoint;
 pub use config::{ClientAuth, LoginConfig};
 pub use layer::{OidcLoginLayer, OidcLoginService};
 #[cfg(feature = "sessions")]
-pub use session::AccessTokenError;
+pub use session::{AccessTokenError, RefreshFailure};
 pub use session::{LoginRejection, OptionalSession, Session};
 #[cfg(feature = "sessions")]
 pub use store::{

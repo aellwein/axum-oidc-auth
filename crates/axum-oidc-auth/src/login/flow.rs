@@ -55,6 +55,8 @@ struct LoginState {
 pub(super) struct Shared {
     pub config: LoginConfig,
     pub cache: Arc<dyn JwksCache>,
+    #[cfg(feature = "sessions")]
+    pub refresher: super::refresh::Refresher,
 }
 
 /// The current time in seconds since the Unix epoch, or 0 if the clock is before it.
@@ -192,7 +194,7 @@ fn failure(status: StatusCode, message: &str, cookies: &[String]) -> Response {
 }
 
 /// Fetches the discovery document and checks the endpoints the browser is sent to.
-async fn discover(shared: &Shared) -> Result<OidcConfiguration, String> {
+pub(super) async fn discover(shared: &Shared) -> Result<OidcConfiguration, String> {
     let doc = get_oidc_config(
         &shared.cache,
         &shared.config.configuration_url(),
@@ -234,15 +236,17 @@ pub(super) fn read_session<T: DeserializeOwned>(
 }
 
 /// Reads the session of a request, from the store if the layer has one, else from the cookie.
-pub(super) async fn load_session<T: DeserializeOwned + Send>(
-    config: &LoginConfig,
+///
+/// A stored session whose access token is about to expire is refreshed first.
+pub(super) async fn load_session<T: DeserializeOwned + Serialize + Send>(
+    shared: &Shared,
     headers: &HeaderMap,
 ) -> Option<Session<T>> {
     #[cfg(feature = "sessions")]
-    if let Some(store) = config.session_store.as_deref() {
-        return stored::load(config, store, headers).await;
+    if let Some(store) = shared.config.session_store.as_deref() {
+        return super::refresh::load(shared, store, headers).await;
     }
-    read_session(config, headers)
+    read_session(&shared.config, headers)
 }
 
 /// Seals the session. The ID token is left out if the cookie would get too large with it.
@@ -348,18 +352,24 @@ pub(super) async fn start_login(shared: &Shared, query: Option<&str>) -> Respons
 
 // ---- callback ------------------------------------------------------------------------
 
+/// What the token endpoint answers to a code exchange or a refresh.
 #[derive(Deserialize)]
-struct TokenResponse {
-    id_token: Option<String>,
+pub(super) struct TokenResponse {
+    pub id_token: Option<String>,
     #[cfg_attr(not(feature = "sessions"), allow(dead_code))]
-    access_token: Option<String>,
+    pub access_token: Option<String>,
     #[cfg_attr(not(feature = "sessions"), allow(dead_code))]
-    refresh_token: Option<String>,
+    pub refresh_token: Option<String>,
     #[serde(default, deserialize_with = "lenient_seconds")]
     #[cfg_attr(not(feature = "sessions"), allow(dead_code))]
-    expires_in: Option<u64>,
+    pub expires_in: Option<u64>,
+    /// How long the refresh token lives, which Keycloak says (0 for an offline token, which has
+    /// no end).
+    #[serde(default, deserialize_with = "lenient_seconds")]
     #[cfg_attr(not(feature = "sessions"), allow(dead_code))]
-    scope: Option<String>,
+    pub refresh_expires_in: Option<u64>,
+    #[cfg_attr(not(feature = "sessions"), allow(dead_code))]
+    pub scope: Option<String>,
 }
 
 /// Reads a number of seconds that a provider sends as a number or, some do, as a text. A value
@@ -386,12 +396,21 @@ async fn exchange_code(
     code: &str,
     verifier: &str,
 ) -> Result<TokenResponse, TokenEndpointError> {
-    let mut form = vec![
+    let form = vec![
         ("grant_type", "authorization_code"),
         ("code", code),
         ("redirect_uri", config.redirect_uri.as_str()),
         ("code_verifier", verifier),
     ];
+    request_tokens(config, token_endpoint, form).await
+}
+
+/// Sends a request to the token endpoint, with the client authentication of the configuration.
+pub(super) async fn request_tokens(
+    config: &LoginConfig,
+    token_endpoint: &str,
+    mut form: Vec<(&str, &str)>,
+) -> Result<TokenResponse, TokenEndpointError> {
     let basic;
     let mut basic_auth = None;
     match (&config.client_secret, config.client_auth) {
@@ -429,8 +448,15 @@ fn check_id_token_claims(
     {
         return Err("the ID token has no subject".to_string());
     }
-    // OpenID Connect Core, section 3.1.3.7: with several audiences, the token must name this
-    // client as the authorized party.
+    check_authorized_party(claims, client_id)
+}
+
+/// OpenID Connect Core, section 3.1.3.7: with several audiences, the token must name this client
+/// as the authorized party.
+pub(super) fn check_authorized_party(
+    claims: &serde_json::Value,
+    client_id: &str,
+) -> Result<(), String> {
     if claims
         .get("aud")
         .and_then(serde_json::Value::as_array)
@@ -524,6 +550,7 @@ where
         refresh_token,
         expires_in,
         scope,
+        ..
     } = tokens;
     let Some(id_token) = id_token else {
         return fail(
@@ -573,6 +600,11 @@ where
             );
         }
     }
+    #[cfg(feature = "sessions")]
+    let subject = claims
+        .get("sub")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_string);
     let claims: T = match serde_json::from_value(claims) {
         Ok(claims) => claims,
         Err(e) => {
@@ -593,7 +625,8 @@ where
         };
         let session_id = match serde_json::to_value(&claims) {
             Ok(claims) => {
-                start_stored_session(config, store, headers, claims, &id_token, issued).await
+                start_stored_session(config, store, headers, claims, subject, &id_token, issued)
+                    .await
             }
             Err(e) => Err(format!("session: {e}")),
         };
@@ -658,6 +691,7 @@ async fn start_stored_session(
     store: &dyn super::store::SessionStore,
     headers: &HeaderMap,
     claims: serde_json::Value,
+    subject: Option<String>,
     id_token: &str,
     issued: IssuedTokens,
 ) -> Result<String, String> {
@@ -671,6 +705,7 @@ async fn start_stored_session(
     });
     let record = SessionRecord::new(
         claims,
+        subject,
         config.store_id_token_hint.then(|| id_token.to_string()),
         now + config.max_age().as_secs(),
         tokens,

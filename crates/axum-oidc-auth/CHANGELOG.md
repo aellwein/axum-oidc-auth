@@ -8,7 +8,10 @@ All notable changes to axum-oidc-auth are listed here, newest first. The format 
 
 - The cargo feature `sessions`, which implies `login`. It adds the `SessionStore` trait for server-side sessions, with `NewSession`, `StoredSession`, `ReplaceOutcome` and `StoreError`, and `InMemorySessionStore`, a store for a single instance.
 - `LoginConfig::with_session_store` keeps the sessions in a store. The cookie then holds only a random identifier, the claims and tokens are stored encrypted under a hash of it, a logout revokes the session, and every login gets a new identifier. `LoginConfig::with_session_idle_timeout` ends a stored session that is not used (30 minutes by default).
-- `Session::access_token`, `Session::access_token_expires_at` and `Session::has_refresh_token` for sessions in a store, and `AccessTokenError`. The access token is checked against the `at_hash` claim of the ID token when the claim is there. The refresh token is kept but not used yet.
+- `Session::access_token`, `Session::access_token_expires_at` and `Session::has_refresh_token` for sessions in a store, and `AccessTokenError`. The access token is checked against the `at_hash` claim of the ID token when the claim is there. The refresh token is kept, and used by the refresh.
+
+- The layer refreshes the access token of a stored session with its refresh token, shortly before the access token expires (`LoginConfig::with_refresh_leeway`, 30 seconds by default). Requests that come in together cause one refresh, a rotated refresh token is kept, and a refresh never extends the absolute limit of the session. A refused refresh token ends the session. A failure that may pass keeps it, and `Session::access_token` then returns the new `AccessTokenError::RefreshFailed(RefreshFailure)`.
+- `tracing` is an optional dependency of the `sessions` feature. The layer logs a failed refresh at warn level, without tokens.
 
 ### Changed
 

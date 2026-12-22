@@ -58,7 +58,12 @@ impl<T> OidcLoginLayer<T> {
     #[must_use]
     pub fn with_cache(config: LoginConfig, cache: Arc<dyn JwksCache>) -> Self {
         Self {
-            shared: Arc::new(Shared { config, cache }),
+            shared: Arc::new(Shared {
+                config,
+                cache,
+                #[cfg(feature = "sessions")]
+                refresher: super::refresh::Refresher::default(),
+            }),
             _claims: PhantomData,
         }
     }
@@ -143,7 +148,7 @@ where
                 });
             }
 
-            let session = load_session::<T>(config, req.headers()).await;
+            let session = load_session::<T>(&shared, req.headers()).await;
             let login_url = login_url(
                 config,
                 req.uri().path_and_query().map_or("/", |pq| pq.as_str()),

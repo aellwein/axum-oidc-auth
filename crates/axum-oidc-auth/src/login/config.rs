@@ -22,6 +22,10 @@ const DEFAULT_STORED_SESSION_MAX_AGE: Duration = Duration::from_secs(6 * 60 * 60
 #[cfg(feature = "sessions")]
 const DEFAULT_SESSION_IDLE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
+/// How long before its expiry an access token is refreshed, by default.
+#[cfg(feature = "sessions")]
+const DEFAULT_REFRESH_LEEWAY: Duration = Duration::from_secs(30);
+
 /// How the client authenticates itself at the token endpoint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ClientAuth {
@@ -49,6 +53,8 @@ pub struct LoginConfig {
     session_max_age: Option<Duration>,
     #[cfg(feature = "sessions")]
     pub(super) session_idle_timeout: Duration,
+    #[cfg(feature = "sessions")]
+    pub(super) refresh_leeway: Duration,
     #[cfg(feature = "sessions")]
     pub(super) session_store: Option<Arc<dyn SessionStore>>,
     pub(super) login_timeout: Duration,
@@ -146,6 +152,8 @@ impl LoginConfig {
             #[cfg(feature = "sessions")]
             session_idle_timeout: DEFAULT_SESSION_IDLE_TIMEOUT,
             #[cfg(feature = "sessions")]
+            refresh_leeway: DEFAULT_REFRESH_LEEWAY,
+            #[cfg(feature = "sessions")]
             session_store: None,
             login_timeout: Duration::from_secs(10 * 60),
             login_path: "/auth".to_string(),
@@ -235,6 +243,20 @@ impl LoginConfig {
     #[must_use]
     pub fn with_session_idle_timeout(mut self, timeout: Duration) -> Self {
         self.session_idle_timeout = timeout;
+        self
+    }
+
+    /// Sets how long before its expiry an access token is refreshed (feature `sessions`).
+    /// Defaults to 30 seconds. It only applies with a session store, to a session that has a
+    /// refresh token and an access token with a known expiry.
+    ///
+    /// The refresh happens on the first request that comes in during that time, so a handler gets
+    /// a token that is good for at least about this long. A larger value refreshes earlier and
+    /// more often.
+    #[cfg(feature = "sessions")]
+    #[must_use]
+    pub fn with_refresh_leeway(mut self, leeway: Duration) -> Self {
+        self.refresh_leeway = leeway;
         self
     }
 

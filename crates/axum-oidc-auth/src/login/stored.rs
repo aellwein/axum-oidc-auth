@@ -17,7 +17,7 @@ use super::{
     cookie::get_cookie,
     crypto::{random_token, secrets_match},
     flow::unix_now,
-    session::{Session, SessionTokens},
+    session::{RefreshFailure, Session, SessionTokens},
     store::{NewSession, SessionStore, StoredSession},
 };
 
@@ -38,6 +38,10 @@ pub(super) struct SessionRecord {
     /// The claims of the ID token, as the type of the application serialized them.
     #[serde(rename = "c")]
     pub claims: serde_json::Value,
+    /// The `sub` of the ID token. The type of the claims of the application need not have it, and
+    /// a refreshed ID token must be for the same subject.
+    #[serde(rename = "u", default, skip_serializing_if = "Option::is_none")]
+    pub subject: Option<String>,
     #[serde(rename = "h", default, skip_serializing_if = "Option::is_none")]
     pub id_token_hint: Option<String>,
     #[serde(rename = "s")]
@@ -91,6 +95,7 @@ impl SessionRecord {
     /// A record for a session that starts now.
     pub fn new(
         claims: serde_json::Value,
+        subject: Option<String>,
         id_token_hint: Option<String>,
         ends_at: u64,
         tokens: Option<Tokens>,
@@ -99,11 +104,35 @@ impl SessionRecord {
         Self {
             version: RECORD_VERSION,
             claims,
+            subject,
             id_token_hint,
             created_at: now,
             last_seen: now,
             ends_at,
             tokens,
+        }
+    }
+}
+
+impl SessionRecord {
+    /// The record after a refresh: what the session is stays, and what the provider renewed
+    /// changes. The session keeps its subject and its start.
+    pub fn renewed(
+        &self,
+        claims: serde_json::Value,
+        id_token_hint: Option<String>,
+        ends_at: u64,
+        tokens: Tokens,
+    ) -> Self {
+        Self {
+            version: RECORD_VERSION,
+            claims,
+            subject: self.subject.clone(),
+            id_token_hint,
+            created_at: self.created_at,
+            last_seen: unix_now(),
+            ends_at,
+            tokens: Some(tokens),
         }
     }
 }
@@ -125,7 +154,11 @@ fn record_purpose(key: &str) -> String {
     format!("session-record:{key}")
 }
 
-fn seal_record(config: &LoginConfig, key: &str, record: &SessionRecord) -> Result<Vec<u8>, String> {
+pub(super) fn seal_record(
+    config: &LoginConfig,
+    key: &str,
+    record: &SessionRecord,
+) -> Result<Vec<u8>, String> {
     let json = serde_json::to_vec(record).map_err(|e| format!("session: {e}"))?;
     config
         .key
@@ -133,7 +166,7 @@ fn seal_record(config: &LoginConfig, key: &str, record: &SessionRecord) -> Resul
         .map(String::into_bytes)
 }
 
-fn open_record(config: &LoginConfig, key: &str, data: &[u8]) -> Option<SessionRecord> {
+pub(super) fn open_record(config: &LoginConfig, key: &str, data: &[u8]) -> Option<SessionRecord> {
     let sealed = std::str::from_utf8(data).ok()?;
     let json = config.key.open(&record_purpose(key), sealed)?;
     let record: SessionRecord = serde_json::from_slice(&json).ok()?;
@@ -163,18 +196,17 @@ pub(super) async fn create(
     Ok(id)
 }
 
-/// Loads the record of the session of this request, and the stored session it came from. A record
-/// that cannot be opened, or whose session is over, is deleted and counts as no session.
-async fn load_record(
+/// Loads the record stored under `key`, and the stored session it came from. A record that cannot
+/// be opened, or whose session is over, is deleted and counts as no session.
+pub(super) async fn reload(
     config: &LoginConfig,
     store: &dyn SessionStore,
-    headers: &HeaderMap,
-) -> Option<(String, StoredSession, SessionRecord)> {
-    let key = store_key(session_id(config, headers)?);
+    key: &str,
+) -> Option<(StoredSession, SessionRecord)> {
     // A store that fails means that there is no session, the user is sent to log in.
-    let stored = store.load(&key).await.ok()??;
-    let Some(record) = open_record(config, &key, &stored.data) else {
-        let _ = store.delete(&key).await;
+    let stored = store.load(key).await.ok()??;
+    let Some(record) = open_record(config, key, &stored.data) else {
+        let _ = store.delete(key).await;
         return None;
     };
     let now = unix_now();
@@ -182,30 +214,45 @@ async fn load_record(
         .last_seen
         .saturating_add(config.session_idle_timeout.as_secs());
     if record.ends_at <= now || idle_ends_at <= now {
-        let _ = store.delete(&key).await;
+        let _ = store.delete(key).await;
         return None;
     }
-    Some((key, stored, record))
+    Some((stored, record))
 }
 
-/// Reads the session of this request from the store.
-///
-/// A session that is used again after a quarter of the idle timeout is written back with the
-/// time of the use, which keeps the writes down. A write that loses against another one is
-/// ignored: the other one is as recent.
-pub(super) async fn load<T: DeserializeOwned>(
+/// Loads the record of the session of this request, with its store key and the stored session it
+/// came from.
+pub(super) async fn load_record(
     config: &LoginConfig,
     store: &dyn SessionStore,
     headers: &HeaderMap,
+) -> Option<(String, StoredSession, SessionRecord)> {
+    let key = store_key(session_id(config, headers)?);
+    let (stored, record) = reload(config, store, &key).await?;
+    Some((key, stored, record))
+}
+
+/// Makes the session of a loaded record.
+///
+/// A session that is used again after a quarter of the idle timeout is written back with the
+/// time of the use, which keeps the writes down. A write that loses against another one is
+/// ignored: the other one is as recent. `touch` is false for a record that was just written.
+pub(super) async fn into_session<T: DeserializeOwned>(
+    config: &LoginConfig,
+    store: &dyn SessionStore,
+    key: &str,
+    stored: &StoredSession,
+    mut record: SessionRecord,
+    touch: bool,
+    refresh_failure: Option<RefreshFailure>,
 ) -> Option<Session<T>> {
-    let (key, stored, mut record) = load_record(config, store, headers).await?;
     let claims: T = serde_json::from_value(record.claims.clone()).ok()?;
 
     let now = unix_now();
-    if now.saturating_sub(record.last_seen) >= config.session_idle_timeout.as_secs() / 4 {
+    if touch && now.saturating_sub(record.last_seen) >= config.session_idle_timeout.as_secs() / 4 {
         record.last_seen = now;
-        if let Ok(data) = seal_record(config, &key, &record) {
-            let _ = store.replace(&key, stored.version, data).await;
+        if let Ok(data) = seal_record(config, key, &record) {
+            let _ = store.replace(key, stored.version, data).await;
         }
     }
 
@@ -217,6 +264,7 @@ pub(super) async fn load<T: DeserializeOwned>(
             access_token: tokens.access_token,
             access_expires_at: tokens.access_expires_at,
             has_refresh_token: tokens.refresh_token.is_some(),
+            refresh_failure,
         }),
     })
 }
@@ -335,6 +383,7 @@ mod tests {
     fn the_debug_output_hides_tokens_and_claims() {
         let record = SessionRecord::new(
             serde_json::json!({"email": "person@example.com"}),
+            Some("subject-1".into()),
             Some("id-token-hint".into()),
             1,
             Some(Tokens {
