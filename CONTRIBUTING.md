@@ -17,7 +17,7 @@ For security problems, do not open a public issue. Follow [SECURITY.md](SECURITY
 - **Add tests for behavior changes.** Write them in the `tests/` folder, not in the source files. The mock identity provider in `tests/common/mod.rs` serves a discovery document, a JWKS and a token endpoint, and it generates its own signing keys. Use it, and extend it when a test needs another behavior.
 - **Test the refusals.** This crate decides who gets in. For every check that refuses a request or a token, add a test that fails when the check is removed. Break the check on purpose once to see that the test notices.
 - **Keep secrets out of the tests.** Generate keys, secrets and nonces when the test runs. Do not commit private keys. Static analysis flags hard-coded key material and cleartext URLs in test code too, so build deliberate cleartext URLs at run time.
-- **Pin dependencies exactly.** Write dependency versions as `=major.minor.patch` in `Cargo.toml`. Dependabot proposes updates every week and keeps the pins.
+- **Pin dependencies exactly.** Write dependency versions as `=major.minor.patch` in `Cargo.toml`. Renovate proposes the updates and keeps the pins.
 - **Pin GitHub Actions by commit.** Use the full commit SHA with the version as a trailing comment, for example `uses: owner/action@<sha> # v1.2.3`. Do not use a tag or a branch.
 - **Keep the minimum Rust version.** `rust-version` in `Cargo.toml` is the oldest supported compiler. Do not use newer language features without raising it in the same pull request.
 - **Keep the scope small.** One pull request should contain one logical change.
