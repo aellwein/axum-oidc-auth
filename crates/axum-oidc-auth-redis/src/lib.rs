@@ -29,6 +29,34 @@
 //! # }
 //! ```
 //!
+//! # The cache
+//!
+//! [`RedisCache`] implements [`Cache`](axum_oidc_auth::Cache), where the layers keep the OpenID
+//! configuration of the provider, its signing keys and the claims of validated tokens. With it,
+//! the instances fetch the configuration and the keys once. It needs no setup on the server
+//! except what the sessions need, and its keys (`<prefix>:c:<key>`) do not clash with those of the
+//! store. It never fails: a server that cannot be reached is a miss, see [`RedisCache`].
+//!
+//! ```no_run
+//! use std::sync::Arc;
+//!
+//! use axum_oidc_auth::{Claims, OidcAuthenticationLayer};
+//! use axum_oidc_auth_redis::RedisCache;
+//! # use axum_oidc_auth::AuthenticationConfigProvider;
+//!
+//! # async fn example(config: impl AuthenticationConfigProvider + Clone + Send + Sync + 'static) -> Result<(), Box<dyn std::error::Error>> {
+//! let client = redis::Client::open("redis://valkey.internal:6379/0")?;
+//! let manager = redis::aio::ConnectionManager::new(client).await?;
+//!
+//! let layer = OidcAuthenticationLayer::<_, Claims>::with_cache(
+//!     config,
+//!     Arc::new(RedisCache::new(manager).with_prefix("my-app")),
+//! );
+//! # let _ = layer;
+//! # Ok(())
+//! # }
+//! ```
+//!
 //! # What is stored
 //!
 //! The layer encrypts every session before it gives it to the store, so the server holds sealed
@@ -75,6 +103,10 @@
 #![warn(missing_docs)]
 
 use std::{fmt, sync::Arc, time::Duration};
+
+mod cache;
+
+pub use cache::RedisCache;
 
 use axum_oidc_auth::login::{
     NewSession, ReplaceOutcome, SessionStore, StoreError, StoreFuture, StoredSession,
