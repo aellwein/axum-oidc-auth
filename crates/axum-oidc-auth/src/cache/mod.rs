@@ -51,12 +51,13 @@ fn hash_field(hasher: &mut Sha256, field: &str) {
 
 /// Encodes `bytes` as lowercase hexadecimal.
 fn to_hex(bytes: &[u8]) -> String {
-    bytes
-        .iter()
-        .fold(String::with_capacity(bytes.len() * 2), |mut out, b| {
+    bytes.iter().fold(
+        String::with_capacity(bytes.len().saturating_mul(2)),
+        |mut out, b| {
             let _ = write!(out, "{b:02x}");
             out
-        })
+        },
+    )
 }
 
 /// Type-safe cache key for JWT tokens.

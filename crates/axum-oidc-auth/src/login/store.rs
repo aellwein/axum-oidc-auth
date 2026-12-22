@@ -275,10 +275,10 @@ impl SessionStore for InMemorySessionStore {
                 Entry {
                     data: session.data,
                     version: 1,
-                    expires_at: now + session.ttl,
+                    expires_at: crate::clock::deadline(now, session.ttl),
                 },
             );
-            storage.inserts_since_sweep += 1;
+            storage.inserts_since_sweep = storage.inserts_since_sweep.saturating_add(1);
             if storage.inserts_since_sweep >= SWEEP_EVERY {
                 storage.sweep(now);
             }
@@ -314,7 +314,7 @@ impl SessionStore for InMemorySessionStore {
                 return Ok(ReplaceOutcome::VersionConflict);
             }
             entry.data = data;
-            entry.version += 1;
+            entry.version = entry.version.saturating_add(1);
             Ok(ReplaceOutcome::Replaced {
                 version: entry.version,
             })
@@ -334,7 +334,7 @@ impl SessionStore for InMemorySessionStore {
         Box::pin(async move {
             let now = Instant::now();
             Ok(self.lock().live(&key, now).is_some_and(|entry| {
-                entry.expires_at = now + ttl;
+                entry.expires_at = crate::clock::deadline(now, ttl);
                 true
             }))
         })

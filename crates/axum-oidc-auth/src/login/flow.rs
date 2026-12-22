@@ -335,7 +335,7 @@ pub(super) async fn start_login(shared: &Shared, query: Option<&str>) -> Respons
         nonce,
         verifier,
         return_to: return_to.to_string(),
-        expires_at: unix_now() + config.login_timeout.as_secs(),
+        expires_at: unix_now().saturating_add(config.login_timeout.as_secs()),
     };
     let sealed = match serde_json::to_vec(&login)
         .map_err(|e| e.to_string())
@@ -703,7 +703,7 @@ where
         };
     }
 
-    let expires_at = unix_now() + config.max_age().as_secs();
+    let expires_at = unix_now().saturating_add(config.max_age().as_secs());
     let sealed = match seal_session(config, &claims, expires_at, &id_token) {
         Ok(sealed) => sealed,
         Err(message) => return fail(StatusCode::INTERNAL_SERVER_ERROR, &message),
@@ -759,7 +759,7 @@ async fn start_stored_session(
         claims,
         subject,
         config.store_id_token_hint.then(|| id_token.to_string()),
-        now + config.max_age().as_secs(),
+        now.saturating_add(config.max_age().as_secs()),
         tokens,
     );
     stored::create(config, store, &record).await

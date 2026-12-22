@@ -18,8 +18,13 @@ All notable changes to axum-oidc-auth are listed here, newest first. The format 
 
 - `LoginConfig::with_userinfo` completes the claims of a session from the userinfo endpoint, at the login and, with a session store, at every refresh. The answer must be for the subject of the ID token, and it cannot replace the claims that describe the token. A login is refused if the endpoint fails, and a refresh keeps the claims it has.
 
+### Fixed
+
+- A lifetime that does not fit, such as `Duration::MAX` for a cache entry or a session of the store, no longer panics. It is cut to about 30 years. Sums of timestamps and sizes in the crate saturate instead of overflowing.
+
 ### Changed
 
+- The workspace denies `clippy::unwrap_used`, `expect_used`, `panic`, `unreachable`, `todo`, `unimplemented`, `indexing_slicing` and `arithmetic_side_effects` for the library code, so a change cannot bring in a panic unnoticed. Tests are exempt.
 - **Breaking:** `OidcConfiguration` has the new optional fields `revocation_endpoint` and `userinfo_endpoint`. Code that builds the struct with a literal has to set them (`None` is fine).
 - `LoginConfig::with_session_max_age` is the absolute lifetime of a stored session, and defaults to 6 hours with a store. Without a store it stays at 30 minutes.
 - When the token request of a login fails, the page names a general reason, for example "the provider refused the request", and no longer the HTTP status or the text of a transport error. Nothing the provider sent is shown.

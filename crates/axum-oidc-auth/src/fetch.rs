@@ -123,7 +123,7 @@ pub(crate) async fn read_body_limited(
         .await
         .map_err(|e| format!("failed to read response: {e}"))?
     {
-        if body.len() + chunk.len() > max_bytes {
+        if body.len().saturating_add(chunk.len()) > max_bytes {
             return Err(format!("response is larger than {max_bytes} bytes"));
         }
         body.extend_from_slice(&chunk);

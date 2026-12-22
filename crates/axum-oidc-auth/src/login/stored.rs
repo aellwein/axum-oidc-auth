@@ -319,7 +319,10 @@ pub(super) fn check_access_token_hash(
         }
         other => return Err(format!("no at_hash check for the algorithm {other:?}")),
     };
-    let actual = URL_SAFE_NO_PAD.encode(&digest[..digest.len() / 2]);
+    let Some(half) = digest.get(..digest.len() / 2) else {
+        return Err("the hash of the access token cannot be cut".to_string());
+    };
+    let actual = URL_SAFE_NO_PAD.encode(half);
     if secrets_match(&actual, expected) {
         Ok(())
     } else {

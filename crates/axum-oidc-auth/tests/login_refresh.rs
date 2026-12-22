@@ -1,5 +1,13 @@
 //! The refresh of the tokens of a stored session (feature `sessions`), against a mock provider.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable,
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects
+)]
 #![allow(dead_code)]
 
 mod common;
