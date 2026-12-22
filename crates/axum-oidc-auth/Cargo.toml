@@ -49,3 +49,7 @@ required-features = ["login"]
 [[test]]
 name = "session_store"
 required-features = ["sessions"]
+
+[[test]]
+name = "login_sessions"
+required-features = ["sessions"]

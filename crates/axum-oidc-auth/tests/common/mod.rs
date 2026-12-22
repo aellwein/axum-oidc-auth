@@ -28,6 +28,18 @@ pub const CODE: &str = "the-code";
 /// The `kid` of the published signing key.
 pub const KID: &str = "k1";
 
+/// What the ID token says about the access token that comes with it (`at_hash`).
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+pub enum AtHash {
+    /// The ID token has no `at_hash`.
+    #[default]
+    Absent,
+    /// The `at_hash` belongs to the access token.
+    Correct,
+    /// The `at_hash` belongs to another access token.
+    Wrong,
+}
+
 /// What the tests can change about the provider's behaviour, and what it recorded.
 #[derive(Default)]
 pub struct IdpState {
@@ -38,6 +50,15 @@ pub struct IdpState {
     pub sign_with_other_key: bool,
     /// Status line and body that the token endpoint sends for every request, whatever it gets.
     pub token_response: Option<(String, String)>,
+    /// The access token the token endpoint issues. `access` if not set.
+    pub access_token: Option<String>,
+    /// Do not issue an access token at all.
+    pub omit_access_token: bool,
+    /// The refresh token the token endpoint issues, if any.
+    pub refresh_token: Option<String>,
+    /// The `expires_in` the token endpoint sends, as it is sent (a number or a text).
+    pub expires_in: Option<serde_json::Value>,
+    pub at_hash: AtHash,
     /// Head and body of every request to the token endpoint.
     pub token_requests: Vec<String>,
     /// The path of every request the provider received.
@@ -187,7 +208,13 @@ impl Idp {
                             );
                             continue;
                         }
-                        let claims = serde_json::json!({
+                        let access_token = state
+                            .access_token
+                            .clone()
+                            .unwrap_or_else(|| "access".to_string());
+                        let at_hash_of =
+                            |token: &str| url_encode_b64(&Sha256::digest(token.as_bytes())[..16]);
+                        let mut claims = serde_json::json!({
                             "iss": base,
                             "sub": "user-1",
                             "aud": state.audience.clone().unwrap_or_else(|| CLIENT_ID.to_string()),
@@ -196,18 +223,31 @@ impl Idp {
                             "iat": now(),
                             "exp": now() + 300,
                         });
+                        match state.at_hash {
+                            AtHash::Absent => {}
+                            AtHash::Correct => claims["at_hash"] = at_hash_of(&access_token).into(),
+                            AtHash::Wrong => claims["at_hash"] = at_hash_of("another-token").into(),
+                        }
                         let key = if state.sign_with_other_key {
                             &signer.1
                         } else {
                             &signer.0
                         };
                         let id_token = sign_es256(key, &claims);
-                        let body = serde_json::json!({
+                        let mut body = serde_json::json!({
                             "id_token": id_token,
-                            "access_token": "access",
                             "token_type": "Bearer",
-                        })
-                        .to_string();
+                        });
+                        if !state.omit_access_token {
+                            body["access_token"] = access_token.into();
+                        }
+                        if let Some(refresh_token) = &state.refresh_token {
+                            body["refresh_token"] = refresh_token.clone().into();
+                        }
+                        if let Some(expires_in) = &state.expires_in {
+                            body["expires_in"] = expires_in.clone();
+                        }
+                        let body = body.to_string();
                         respond(&mut stream, "200 OK", &body);
                     }
                     _ => respond(&mut stream, "404 Not Found", "{}"),

@@ -17,6 +17,9 @@ A configurable OIDC (OpenID Connect) authentication layer for [Axum](https://git
   `exp` and `nbf` checks, and caches what it can.
 - **Browser login** (feature `login`): authorization code flow with PKCE, an encrypted session
   cookie and logout.
+- **Server-side sessions** (feature `sessions`): keep the session in a store instead of the cookie,
+  so it can be revoked, and use the access token in handlers. See
+  [Browser login](https://github.com/aellwein/axum-oidc-auth/blob/main/docs/login.md).
 - **Pluggable cache**: bring your own cache backend, for example Redis.
 - **Typed errors**: every failure maps to the right HTTP response.
 
