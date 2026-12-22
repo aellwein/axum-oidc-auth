@@ -51,6 +51,21 @@ jobs:
   coverage:
     name: coverage
     runs-on: ubuntu-latest
+    # The tests of the Redis store need a server. Without one they skip, and their code would
+    # count as not covered. The same image as in integration.yml.
+    services:
+      valkey:
+        image: valkey/valkey:9.2.2@sha256:4f4df4329a2987d49cc51196136f523cbba2f8bd331cca23a7d85ca058e2d28d
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "valkey-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+    env:
+      REDIS_URL: redis://127.0.0.1:6379
+      REQUIRE_REDIS: "1"
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

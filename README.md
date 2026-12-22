@@ -16,6 +16,8 @@ A configurable OIDC (OpenID Connect) authentication layer for [Axum](https://git
 - **Server-side sessions** (feature `sessions`): keep the session in a store instead of the cookie,
   so it can be revoked, and use the access token in handlers. See
   [Browser login](https://github.com/aellwein/axum-oidc-auth/blob/main/docs/login.md).
+- **Shared sessions** ([axum-oidc-auth-redis](https://github.com/aellwein/axum-oidc-auth/tree/main/crates/axum-oidc-auth-redis)):
+  a session store for Redis and Valkey, so several instances share their sessions.
 - **Pluggable cache**: bring your own cache backend, for example Redis.
 - **Typed errors**: every failure maps to the right HTTP response.
 

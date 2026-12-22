@@ -499,8 +499,12 @@ index values. That is why the scripts do not work in a cluster.
   answers `true`. Otherwise `false`. The sets must not expire before their sessions, or a
   back-channel logout would miss a live session.
 - **`delete_by_subject`, `delete_by_sid`**: reads the set, deletes each session in it that still
-  exists, deletes the set, and answers how many sessions it deleted. A member whose session has
-  expired is skipped and not counted, because Redis drops the session without telling the set.
+  exists and still has this index value, takes it out of its other set, deletes the set, and
+  answers how many sessions it deleted. A member whose session has expired is skipped and not
+  counted, because Redis drops the session without telling the set. The index value of the
+  session is checked as well, because the key of an expired session can be in use for another
+  one. The first version of the script left the deleted session in its other set. The test that
+  checks that the conformance suite leaves nothing behind found it.
 
 The sets can hold stale members for a while. They are no problem for the answers, and they go with
 the set, which expires with its last session. The size of a set is the number of live sessions of

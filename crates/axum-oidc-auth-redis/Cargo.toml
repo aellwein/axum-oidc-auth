@@ -1,0 +1,40 @@
+[package]
+name = "axum-oidc-auth-redis"
+version = "0.1.0"
+edition.workspace = true
+description = "A Redis and Valkey session store for axum-oidc-auth"
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+documentation = "https://docs.rs/axum-oidc-auth-redis"
+readme = "README.md"
+keywords = ["axum", "oidc", "session", "redis", "valkey"]
+categories = ["web-programming", "authentication", "caching"]
+rust-version.workspace = true
+
+[package.metadata.docs.rs]
+all-features = true
+
+[dependencies]
+axum-oidc-auth = { workspace = true, features = ["sessions"] }
+redis.workspace = true
+
+[dev-dependencies]
+# The checks that every session store has to pass.
+axum-oidc-auth = { workspace = true, features = ["store-conformance"] }
+# The mock provider of the main crate is used by the tests through the layer, and what it needs.
+aws-lc-rs.workspace = true
+axum-core.workspace = true
+base64.workspace = true
+http.workspace = true
+http-body-util.workspace = true
+jsonwebtoken.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "sync", "time"] }
+tower.workspace = true
+
+[lints]
+workspace = true
