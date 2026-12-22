@@ -8,4 +8,4 @@
 | [Providers](providers.md)                   | Settings for Auth0, Keycloak and Google                                   |
 
 The API reference is on [docs.rs](https://docs.rs/axum-oidc-auth). Changes between releases are in
-the [changelog](../CHANGELOG.md).
+the [changelog](../crates/axum-oidc-auth/CHANGELOG.md).
