@@ -80,7 +80,7 @@ mod token;
 mod validation;
 
 // Public re-exports for convenience
-pub use cache::{InMemoryCache, JwksCache};
+pub use cache::{Cache, CacheFuture, InMemoryCache};
 pub use config::{AuthenticationConfigProvider, OidcConfiguration};
 pub use error::OidcError;
 pub use layer::{OidcAuthenticationLayer, OidcAuthenticationService};

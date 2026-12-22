@@ -20,8 +20,8 @@ use axum_core::{
     response::{IntoResponse, Response},
 };
 use axum_oidc_auth::{
-    AuthenticationConfigProvider, Claims, InMemoryCache, JwksCache, OidcAuthenticationLayer,
-    OidcAuthenticationService,
+    AuthenticationConfigProvider, Cache, CacheFuture, Claims, InMemoryCache,
+    OidcAuthenticationLayer, OidcAuthenticationService,
 };
 use common::{CLIENT_ID, Idp, now};
 use http::{StatusCode, header};
@@ -535,7 +535,48 @@ async fn the_discovery_document_and_the_keys_are_fetched_once() {
 #[tokio::test]
 async fn layers_can_share_a_cache() {
     let idp = Idp::start();
-    let cache: Arc<dyn JwksCache> = Arc::new(InMemoryCache::new());
+    let cache: Arc<dyn Cache> = Arc::new(InMemoryCache::new());
+    let token = idp.sign(&idp.claims(CLIENT_ID));
+
+    for _ in 0..2 {
+        let mut svc = OidcAuthenticationLayer::<Config, Claims>::with_cache(
+            Config::new(&idp),
+            Arc::clone(&cache),
+        )
+        .layer(App);
+        assert_eq!(
+            call(&mut svc, Some(&bearer(&token))).await.status(),
+            StatusCode::OK
+        );
+    }
+
+    assert_eq!(idp.requests_to("/.well-known/openid-configuration"), 1);
+    assert_eq!(idp.requests_to("/jwks"), 1);
+}
+
+/// A cache that, like a remote one, yields on every call and implements only `get` and `set`.
+struct YieldingCache(InMemoryCache);
+
+impl Cache for YieldingCache {
+    fn get<'a>(&'a self, key: &'a str) -> CacheFuture<'a, Option<String>> {
+        Box::pin(async move {
+            tokio::task::yield_now().await;
+            self.0.get(key).await
+        })
+    }
+
+    fn set<'a>(&'a self, key: &'a str, value: String, ttl: Duration) -> CacheFuture<'a, ()> {
+        Box::pin(async move {
+            tokio::task::yield_now().await;
+            self.0.set(key, value, ttl).await;
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_cache_that_awaits_works_through_the_layer() {
+    let idp = Idp::start();
+    let cache: Arc<dyn Cache> = Arc::new(YieldingCache(InMemoryCache::new()));
     let token = idp.sign(&idp.claims(CLIENT_ID));
 
     for _ in 0..2 {
@@ -573,7 +614,7 @@ async fn separate_layers_do_not_share_what_they_cached() {
 #[tokio::test]
 async fn a_cached_result_is_not_reused_for_another_audience() {
     let idp = Idp::start();
-    let cache: Arc<dyn JwksCache> = Arc::new(InMemoryCache::new());
+    let cache: Arc<dyn Cache> = Arc::new(InMemoryCache::new());
     let token = idp.sign(&idp.claims(CLIENT_ID));
     let mut accepting = OidcAuthenticationLayer::<Config, Claims>::with_cache(
         Config::new(&idp),

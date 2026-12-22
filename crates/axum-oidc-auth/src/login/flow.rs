@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    cache::JwksCache,
+    cache::Cache,
     config::OidcConfiguration,
     fetch::check_url_is_secure,
     validation::{get_oidc_config, resolve_expected_issuer, validate_and_cache_token},
@@ -54,7 +54,7 @@ struct LoginState {
 /// What the layer needs to serve the login routes.
 pub(super) struct Shared {
     pub config: LoginConfig,
-    pub cache: Arc<dyn JwksCache>,
+    pub cache: Arc<dyn Cache>,
     #[cfg(feature = "sessions")]
     pub refresher: super::refresh::Refresher,
     #[cfg(feature = "sessions")]

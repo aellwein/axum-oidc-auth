@@ -115,7 +115,8 @@ pub struct NewSession {
 Decisions:
 
 - **Boxed futures**, so the store is a trait object (`Arc<dyn SessionStore>`) and the layer needs
-  no extra type parameter. The existing `JwksCache` is synchronous and cannot serve Redis or SQL.
+  no extra type parameter. The first cache trait (now `Cache`) was synchronous and could not
+  serve Redis or SQL. It is async since the API freeze.
 - **Version instead of a lock** across instances. `replace` is a compare-and-set, so a Redis store
   can use a script and an SQL store an `UPDATE ... WHERE version = ?`.
 - **`replace` never resurrects** a session. A logout on one instance cannot be undone by a refresh
