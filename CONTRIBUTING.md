@@ -22,7 +22,7 @@ For security problems, do not open a public issue. Follow [SECURITY.md](SECURITY
 - **Keep the minimum Rust version.** `rust-version` in `Cargo.toml` is the oldest supported compiler. Do not use newer language features without raising it in the same pull request.
 - **Keep the scope small.** One pull request should contain one logical change.
 - **Describe the change.** Write commit messages as `scope: description`, for example `jwks: reject keys that are not meant for signatures`. The scope is the module or area that changes. Explain why in the body when the diff does not make it obvious.
-- **Update the docs.** If a change affects the configuration or the public API, update the README of the crate in the same pull request, together with the documentation comments described above.
+- **Update the docs.** If a change affects the configuration or the public API, update the README and the pages in the `docs/` folder of the crate in the same pull request, together with the documentation comments described above.
 - **Note the change in the changelog.** Add an entry to the `CHANGELOG.md` of the crate, for example [CHANGELOG.md](crates/axum-oidc-auth/CHANGELOG.md), when the change is visible to users. Mark a change that can break existing users, and say what they have to do.
 
 ## Coverage
