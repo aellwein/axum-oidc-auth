@@ -206,9 +206,12 @@ Details:
   for a missing session.
 - **Errors need structure.** `fetch::post_form_limited` returns a `String` and drops the body of an
   error response. The refresh needs the HTTP status and the `error` field, so it gets its own error
-  type, `TokenEndpointError`, with the variants `Transport`, `Timeout`, `Status { status, error }`
-  and `Malformed`. The login callback uses it too, so a failed code exchange can say why in the logs
-  without showing it to the user.
+  type, `TokenEndpointError`, with the variants `InsecureUrl`, `Transport`, `Timeout`,
+  `Status { status, error }` and `Malformed`. It keeps only the status and the `error` code (cut
+  down to letters, digits and `_-.`), never the body or the `error_description`. The login
+  callback uses it too. The page shows a general reason and nothing the provider sent. The crate
+  has no logging facade yet, so the detail is not logged anywhere. Adding `tracing` as an optional
+  dependency of `sessions` belongs to the step that needs it, the refresh.
 
 ### Transient failure
 

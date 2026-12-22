@@ -25,7 +25,7 @@ static CLIENT: OnceLock<Result<Client, String>> = OnceLock::new();
 ///
 /// One client keeps one connection pool for all requests. It follows no redirects, so a
 /// provider document cannot send the request to another host or downgrade it to cleartext.
-fn client() -> Result<&'static Client, String> {
+pub(crate) fn client() -> Result<&'static Client, String> {
     CLIENT
         .get_or_init(|| {
             Client::builder()
@@ -84,31 +84,6 @@ pub async fn get_json_limited<T: DeserializeOwned>(
     read_json_limited(response, max_bytes).await
 }
 
-/// Sends `form` to `url` as an `application/x-www-form-urlencoded` POST and parses the
-/// response body as JSON, reading at most `max_bytes` of it.
-///
-/// The same rules as for [`get_json_limited`] apply. `basic_auth` is sent as an HTTP Basic
-/// `Authorization` header. The response body is never included in an error, because it can
-/// echo secrets.
-#[cfg(feature = "login")]
-pub async fn post_form_limited<T: DeserializeOwned>(
-    url: &str,
-    form: &[(&str, &str)],
-    basic_auth: Option<(&str, &str)>,
-    max_bytes: usize,
-) -> Result<T, String> {
-    check_url_is_secure(url)?;
-    let mut request = client()?.post(url).form(form);
-    if let Some((user, password)) = basic_auth {
-        request = request.basic_auth(user, Some(password));
-    }
-    let response = request
-        .send()
-        .await
-        .map_err(|e| format!("request failed: {e}"))?;
-    read_json_limited(response, max_bytes).await
-}
-
 /// Checks the status of `response` and parses its body as JSON, reading at most `max_bytes`.
 ///
 /// The body is read in chunks, so a response that is larger than announced, or that announces
@@ -122,6 +97,19 @@ async fn read_json_limited<T: DeserializeOwned>(
         return Err(format!("unexpected status {status}"));
     }
 
+    let body = read_body_limited(&mut response, max_bytes).await?;
+    serde_json::from_slice(&body).map_err(|e| format!("invalid JSON: {e}"))
+}
+
+/// Reads the body of `response`, at most `max_bytes` of it.
+///
+/// A response that announces more, or that turns out to be larger than announced, is refused as
+/// soon as it exceeds the limit, so a hostile provider cannot make the crate hold a large body
+/// in memory.
+pub(crate) async fn read_body_limited(
+    response: &mut reqwest::Response,
+    max_bytes: usize,
+) -> Result<Vec<u8>, String> {
     if response
         .content_length()
         .is_some_and(|len| len > max_bytes as u64)
@@ -140,8 +128,7 @@ async fn read_json_limited<T: DeserializeOwned>(
         }
         body.extend_from_slice(&chunk);
     }
-
-    serde_json::from_slice(&body).map_err(|e| format!("invalid JSON: {e}"))
+    Ok(body)
 }
 
 #[cfg(test)]

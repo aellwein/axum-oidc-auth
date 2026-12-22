@@ -14,7 +14,7 @@ use sha2::{Digest, Sha256};
 use crate::{
     cache::JwksCache,
     config::OidcConfiguration,
-    fetch::{check_url_is_secure, post_form_limited},
+    fetch::check_url_is_secure,
     validation::{get_oidc_config, resolve_expected_issuer, validate_and_cache_token},
 };
 
@@ -23,6 +23,7 @@ use super::{
     cookie::{clear_cookie, get_cookie, set_cookie},
     crypto::{random_token, secrets_match},
     session::{Session, SessionPayload},
+    token_endpoint::{TokenEndpointError, post_form},
 };
 
 /// Largest response accepted from the token endpoint.
@@ -345,7 +346,7 @@ async fn exchange_code(
     token_endpoint: &str,
     code: &str,
     verifier: &str,
-) -> Result<TokenResponse, String> {
+) -> Result<TokenResponse, TokenEndpointError> {
     let mut form = vec![
         ("grant_type", "authorization_code"),
         ("code", code),
@@ -365,7 +366,7 @@ async fn exchange_code(
         }
         (None, _) => form.push(("client_id", config.client_id.as_str())),
     }
-    post_form_limited(token_endpoint, &form, basic_auth, MAX_TOKEN_RESPONSE_BYTES).await
+    post_form(token_endpoint, &form, basic_auth, MAX_TOKEN_RESPONSE_BYTES).await
 }
 
 /// Checks what only the login flow can check about an ID token, after its signature, issuer,
@@ -469,10 +470,11 @@ where
 
     let tokens = match exchange_code(config, token_endpoint, code, &login.verifier).await {
         Ok(tokens) => tokens,
-        Err(message) => {
+        Err(error) => {
+            // The reason shown is general. What the provider answered stays out of the page.
             return fail(
                 StatusCode::BAD_GATEWAY,
-                &format!("The token request failed: {message}"),
+                &format!("The token request failed: {}.", error.user_reason()),
             );
         }
     };

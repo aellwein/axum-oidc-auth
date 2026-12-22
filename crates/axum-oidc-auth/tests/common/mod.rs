@@ -36,6 +36,8 @@ pub struct IdpState {
     pub nonce_override: Option<String>,
     pub audience: Option<String>,
     pub sign_with_other_key: bool,
+    /// Status line and body that the token endpoint sends for every request, whatever it gets.
+    pub token_response: Option<(String, String)>,
     /// Head and body of every request to the token endpoint.
     pub token_requests: Vec<String>,
     /// The path of every request the provider received.
@@ -155,6 +157,10 @@ impl Idp {
                     "/token" => {
                         let mut state = shared.lock().unwrap();
                         state.token_requests.push(format!("{head}{body}"));
+                        if let Some((status, body)) = state.token_response.clone() {
+                            respond(&mut stream, &status, &body);
+                            continue;
+                        }
                         let form: Vec<(String, String)> =
                             reqwest::Url::parse(&format!("http://x/?{body}"))
                                 .unwrap()

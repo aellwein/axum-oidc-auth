@@ -2,6 +2,12 @@
 
 All notable changes to axum-oidc-auth are listed here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/). While the version is below 1.0, a minor release can contain breaking changes. They are marked and explained.
 
+## Unreleased
+
+### Changed
+
+- When the token request of a login fails, the page names a general reason, for example "the provider refused the request", and no longer the HTTP status or the text of a transport error. Nothing the provider sent is shown.
+
 ## 0.1.0 - 2026-12-20
 
 The first release of axum-oidc-auth, a maintained fork of [`axum-oidc-layer`](https://github.com/adiepenbrock/axum-oidc-layer) 0.2.0 by Andreas Diepenbrock. It contains the fixes of a security review of that crate, a browser login flow, a test suite and complete API documentation.
