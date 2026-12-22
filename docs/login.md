@@ -146,7 +146,9 @@ What the layer does with a request:
 
 The store finds the sessions by two values that it gets with each session
 (`NewSession::with_index`). They are HMACs of the `sub` and of the `sid`, so the store does not
-learn them. A store of your own has to implement `delete_by_subject` and `delete_by_sid`.
+learn them. A store of your own has to implement `delete_by_subject` and `delete_by_sid`. The cargo feature
+`store-conformance` adds the module `axum_oidc_auth::login::conformance`, with the checks that
+every store has to pass. Run them from the tests of your store.
 
 ### Parameters of the authorization request
 
