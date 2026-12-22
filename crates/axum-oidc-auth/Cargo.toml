@@ -1,0 +1,44 @@
+[package]
+name = "axum-oidc-auth"
+version = "0.1.0"
+edition.workspace = true
+description = "OpenID Connect for Axum: bearer token validation and browser login with PKCE and encrypted sessions"
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+documentation = "https://docs.rs/axum-oidc-auth"
+readme = "README.md"
+keywords = ["axum", "oidc", "jwt", "authentication", "middleware"]
+categories = ["web-programming", "authentication"]
+rust-version.workspace = true
+
+[package.metadata.docs.rs]
+# Document the optional login module on docs.rs.
+all-features = true
+
+[features]
+default = []
+# Browser login flow (authorization code with PKCE, session cookie, logout).
+login = ["dep:aws-lc-rs", "reqwest/form"]
+
+[dependencies]
+aws-lc-rs = { workspace = true, optional = true }
+axum-core.workspace = true
+base64.workspace = true
+http.workspace = true
+jsonwebtoken.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tower.workspace = true
+
+[dev-dependencies]
+aws-lc-rs.workspace = true
+http-body-util.workspace = true
+tokio.workspace = true
+
+[[test]]
+name = "login_flow"
+required-features = ["login"]

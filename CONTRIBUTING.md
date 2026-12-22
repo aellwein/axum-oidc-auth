@@ -14,16 +14,16 @@ For security problems, do not open a public issue. Follow [SECURITY.md](SECURITY
 - **Keep clippy clean.** Run `cargo clippy --all-targets --all-features -- -D warnings` and fix every warning. The project keeps zero warnings.
 - **Keep the tests passing.** Run `cargo test --all-features` and `cargo test`. The second command checks that the crate works without the optional `login` feature. CI runs the same checks on every push.
 - **Document the code.** Every public item needs a doc comment. The crate enforces this with `#![warn(missing_docs)]`, and CI fails on warnings. When a change affects what an item does, its defaults, its errors or its security properties, update the doc comments in the same pull request, so the documentation on docs.rs stays true. Say why, not only what: a reader should be able to use the item without reading its source. Examples in doc comments are compiled and run by `cargo test`, so keep them working. Check the result with `RUSTDOCFLAGS="-D warnings" cargo doc --all-features --no-deps`, and again without `--all-features`. Items of the optional `login` module do not exist without the feature, so write their names as code instead of linking to them from the crate docs.
-- **Add tests for behavior changes.** Write them in the `tests/` folder, not in the source files. The mock identity provider in `tests/common/mod.rs` serves a discovery document, a JWKS and a token endpoint, and it generates its own signing keys. Use it, and extend it when a test needs another behavior.
+- **Add tests for behavior changes.** Write them in the `tests/` folder of the crate, not in the source files. The mock identity provider in `crates/axum-oidc-auth/tests/common/mod.rs` serves a discovery document, a JWKS and a token endpoint, and it generates its own signing keys. Use it, and extend it when a test needs another behavior.
 - **Test the refusals.** This crate decides who gets in. For every check that refuses a request or a token, add a test that fails when the check is removed. Break the check on purpose once to see that the test notices.
 - **Keep secrets out of the tests.** Generate keys, secrets and nonces when the test runs. Do not commit private keys. Static analysis flags hard-coded key material and cleartext URLs in test code too, so build deliberate cleartext URLs at run time.
-- **Pin dependencies exactly.** Write dependency versions as `=major.minor.patch` in `Cargo.toml`. Renovate proposes the updates and keeps the pins.
+- **Pin dependencies exactly.** Write dependency versions as `=major.minor.patch`, in `[workspace.dependencies]` of the root `Cargo.toml`, and take them over in a crate with `name.workspace = true`. Renovate proposes the updates and keeps the pins.
 - **Pin GitHub Actions by commit.** Use the full commit SHA with the version as a trailing comment, for example `uses: owner/action@<sha> # v1.2.3`. Do not use a tag or a branch.
 - **Keep the minimum Rust version.** `rust-version` in `Cargo.toml` is the oldest supported compiler. Do not use newer language features without raising it in the same pull request.
 - **Keep the scope small.** One pull request should contain one logical change.
 - **Describe the change.** Write commit messages as `scope: description`, for example `jwks: reject keys that are not meant for signatures`. The scope is the module or area that changes. Explain why in the body when the diff does not make it obvious.
-- **Update the docs.** If a change affects the configuration or the public API, update the README in the same pull request, together with the documentation comments described above.
-- **Note the change in the changelog.** Add an entry to [CHANGELOG.md](CHANGELOG.md) when the change is visible to users. Mark a change that can break existing users, and say what they have to do.
+- **Update the docs.** If a change affects the configuration or the public API, update the README of the crate in the same pull request, together with the documentation comments described above.
+- **Note the change in the changelog.** Add an entry to the `CHANGELOG.md` of the crate, for example [CHANGELOG.md](crates/axum-oidc-auth/CHANGELOG.md), when the change is visible to users. Mark a change that can break existing users, and say what they have to do.
 
 ## Coverage
 
@@ -46,9 +46,9 @@ Doctests are not part of the report. New code should come with tests that cover 
 
 Releases are made by the maintainers. A release is a version tag, and the [release workflow](.github/workflows/release.yml) does the rest.
 
-1. Open a pull request that sets `version` in `Cargo.toml` and adds the entry `## <version> - <date>` to [CHANGELOG.md](CHANGELOG.md), with the date of the release. Merge it.
+1. Open a pull request that sets `version` in `crates/axum-oidc-auth/Cargo.toml` and adds the entry `## <version> - <date>` to [CHANGELOG.md](crates/axum-oidc-auth/CHANGELOG.md), with the date of the release. Merge it.
 2. Create a signed, annotated tag on the merge commit on `main`, named exactly like the version, for example `git tag -s 0.1.0 -m "0.1.0"`, and push it.
-3. The workflow refuses the release unless the tag is SemVer, matches `Cargo.toml` and the changelog, is on `main`, and has a signature that GitHub verifies. Then it runs the checks, signs the crate, publishes it to crates.io and creates a **draft** GitHub release. The draft has the crate, its GPG and Sigstore signatures, the SLSA provenance and the notes from the changelog.
+3. The workflow refuses the release unless the tag is SemVer, matches the version in `crates/axum-oidc-auth/Cargo.toml` and the changelog, is on `main`, and has a signature that GitHub verifies. Then it runs the checks, signs the crate, publishes it to crates.io and creates a **draft** GitHub release. The draft has the crate, its GPG and Sigstore signatures, the SLSA provenance and the notes from the changelog.
 4. Check the draft and publish it.
 
 The workflow needs the repository secrets `CARGO_REGISTRY_TOKEN` (a crates.io token that may publish this crate), `GPG_PRIVATE_KEY` and `GPG_PASSPHRASE`. The token is only read by the job in the `crates-io` environment, where a manual approval can be required.

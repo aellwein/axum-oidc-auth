@@ -266,7 +266,7 @@ provider as today. Revoking the refresh token (RFC 7009) is a later step. It nee
 
 ## Tests
 
-Extend the mock identity provider in `tests/common` with: the refresh grant, rotation on and off,
+Extend the mock identity provider in `crates/axum-oidc-auth/tests/common` with: the refresh grant, rotation on and off,
 a response without ID token, `invalid_grant`, `server_error`, and a delay.
 
 - Login stores tokens, the cookie holds only an ID, and a stateless cookie is ignored in store mode.
