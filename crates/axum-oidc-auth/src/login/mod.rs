@@ -64,8 +64,15 @@ mod crypto;
 mod flow;
 mod layer;
 mod session;
+#[cfg(feature = "sessions")]
+mod store;
 mod token_endpoint;
 
 pub use config::{ClientAuth, LoginConfig};
 pub use layer::{OidcLoginLayer, OidcLoginService};
 pub use session::{LoginRejection, OptionalSession, Session};
+#[cfg(feature = "sessions")]
+pub use store::{
+    InMemorySessionStore, NewSession, ReplaceOutcome, SessionStore, StoreError, StoreFuture,
+    StoredSession,
+};

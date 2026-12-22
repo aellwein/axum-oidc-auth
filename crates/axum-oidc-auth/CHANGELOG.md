@@ -4,6 +4,10 @@ All notable changes to axum-oidc-auth are listed here, newest first. The format 
 
 ## Unreleased
 
+### Added
+
+- The cargo feature `sessions`, which implies `login`. It adds the `SessionStore` trait for server-side sessions, with `NewSession`, `StoredSession`, `ReplaceOutcome` and `StoreError`, and `InMemorySessionStore`, a store for a single instance. The login layer does not use a store yet.
+
 ### Changed
 
 - When the token request of a login fails, the page names a general reason, for example "the provider refused the request", and no longer the HTTP status or the text of a transport error. Nothing the provider sent is shown.
