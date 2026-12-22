@@ -93,7 +93,7 @@ pub trait AuthenticationConfigProvider {
 /// # Errors
 /// Returns [`OidcError::ConfigurationError`] if no audience is configured and
 /// [`AuthenticationConfigProvider::allow_any_audience`] is `false`.
-pub fn resolve_expected_audience(
+pub(crate) fn resolve_expected_audience(
     config: &impl AuthenticationConfigProvider,
 ) -> Result<Option<Vec<String>>, OidcError> {
     match config.get_expected_audience().filter(|a| !a.is_empty()) {
@@ -106,7 +106,11 @@ pub fn resolve_expected_audience(
 }
 
 /// OIDC provider configuration document.
+///
+/// The crate reads it from the discovery document of the provider. It is `#[non_exhaustive]`:
+/// create it with [`OidcConfiguration::new`] and the `with_*` methods.
 #[derive(Debug, Clone, serde::Deserialize, serde::Serialize)]
+#[non_exhaustive]
 pub struct OidcConfiguration {
     /// URI where the JWKS can be retrieved.
     pub jwks_uri: String,
@@ -131,9 +135,90 @@ pub struct OidcConfiguration {
     pub userinfo_endpoint: Option<String>,
 }
 
+impl OidcConfiguration {
+    /// Creates a document with the two endpoints that every provider has.
+    #[must_use]
+    pub fn new(jwks_uri: impl Into<String>, issuer: impl Into<String>) -> Self {
+        Self {
+            jwks_uri: jwks_uri.into(),
+            issuer: issuer.into(),
+            authorization_endpoint: None,
+            token_endpoint: None,
+            end_session_endpoint: None,
+            revocation_endpoint: None,
+            userinfo_endpoint: None,
+        }
+    }
+
+    /// Sets the authorization endpoint.
+    #[must_use]
+    pub fn with_authorization_endpoint(mut self, url: impl Into<String>) -> Self {
+        self.authorization_endpoint = Some(url.into());
+        self
+    }
+
+    /// Sets the token endpoint.
+    #[must_use]
+    pub fn with_token_endpoint(mut self, url: impl Into<String>) -> Self {
+        self.token_endpoint = Some(url.into());
+        self
+    }
+
+    /// Sets the end session endpoint.
+    #[must_use]
+    pub fn with_end_session_endpoint(mut self, url: impl Into<String>) -> Self {
+        self.end_session_endpoint = Some(url.into());
+        self
+    }
+
+    /// Sets the revocation endpoint.
+    #[must_use]
+    pub fn with_revocation_endpoint(mut self, url: impl Into<String>) -> Self {
+        self.revocation_endpoint = Some(url.into());
+        self
+    }
+
+    /// Sets the userinfo endpoint.
+    #[must_use]
+    pub fn with_userinfo_endpoint(mut self, url: impl Into<String>) -> Self {
+        self.userinfo_endpoint = Some(url.into());
+        self
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_builder_sets_the_endpoints() {
+        let doc = OidcConfiguration::new("https://idp/jwks", "https://idp")
+            .with_authorization_endpoint("https://idp/auth")
+            .with_token_endpoint("https://idp/token")
+            .with_end_session_endpoint("https://idp/logout")
+            .with_revocation_endpoint("https://idp/revoke")
+            .with_userinfo_endpoint("https://idp/userinfo");
+
+        assert_eq!(doc.jwks_uri, "https://idp/jwks");
+        assert_eq!(doc.issuer, "https://idp");
+        assert_eq!(
+            doc.authorization_endpoint.as_deref(),
+            Some("https://idp/auth")
+        );
+        assert_eq!(doc.token_endpoint.as_deref(), Some("https://idp/token"));
+        assert_eq!(
+            doc.end_session_endpoint.as_deref(),
+            Some("https://idp/logout")
+        );
+        assert_eq!(
+            doc.revocation_endpoint.as_deref(),
+            Some("https://idp/revoke")
+        );
+        assert_eq!(
+            doc.userinfo_endpoint.as_deref(),
+            Some("https://idp/userinfo")
+        );
+    }
 
     struct Config {
         audience: Option<Vec<String>>,

@@ -21,7 +21,7 @@ use crate::{
 /// accepted if it is on this list. Symmetric (HMAC) algorithms are not on it: a verifier
 /// that holds only public keys has no use for them, and accepting them is how algorithm
 /// confusion attacks work.
-pub const ALLOWED_ALGORITHMS: [Algorithm; 9] = [
+pub(crate) const ALLOWED_ALGORITHMS: [Algorithm; 9] = [
     Algorithm::RS256,
     Algorithm::RS384,
     Algorithm::RS512,
@@ -67,7 +67,7 @@ fn check_key_is_suitable(jwk: &Jwk, alg: Algorithm) -> Result<(), String> {
 ///
 /// The algorithm and the key are checked first, see [`ALLOWED_ALGORITHMS`]. The issuer and
 /// audience are validated when provided. The `exp` and `nbf` claims are enforced.
-pub fn validate_token_with_jwk<T: DeserializeOwned>(
+pub(crate) fn validate_token_with_jwk<T: DeserializeOwned>(
     token: &str,
     jwk: &Jwk,
     alg: Algorithm,
@@ -129,7 +129,7 @@ fn decode_token<T: DeserializeOwned>(
 ///
 /// # Returns
 /// The JWK corresponding to the requested key ID, or an error if not found
-pub async fn fetch_and_cache_jwks(
+pub(crate) async fn fetch_and_cache_jwks(
     cache: &Arc<dyn JwksCache>,
     jwks_uri: &str,
     config: &(impl AuthenticationConfigProvider + Send + Sync),

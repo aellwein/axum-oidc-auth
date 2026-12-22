@@ -36,6 +36,8 @@ All notable changes to axum-oidc-auth are listed here, newest first. The format 
 - **Breaking:** API freeze: `OidcError`, `LoginRejection` and `ClientAuth` are `#[non_exhaustive]`, so a variant can be added without a breaking release. A `match` on them needs a wildcard arm.
 - **Breaking:** the `Claims` extractor rejects with `OidcError`, and `AuthenticationError` is removed. A request that the layer did not validate now gets `500` (`OidcError::ConfigurationError`) and not `401`, because it means that the layer is not installed for the route.
 - **Breaking:** `TokenCacheKey`, `ConfigCacheKey` and `JwkCacheKey` are no longer public. `JwksCache` takes plain `&str` keys, so an implementation never needed them.
+- **Breaking:** `OidcConfiguration` is `#[non_exhaustive]`, so an endpoint can be added without a breaking release. Create it with `OidcConfiguration::new(jwks_uri, issuer)` and the `with_*` methods for the optional endpoints.
+- **Breaking:** the modules `jwks`, `token` and `validation` and the function `config::resolve_expected_audience` are no longer public. They are the internals of the layers: `extract_bearer_token`, `extract_token_ttl`, `validate_and_cache_token`, `get_oidc_config`, `resolve_expected_issuer`, `validate_token_with_jwk`, `fetch_and_cache_jwks` and `ALLOWED_ALGORITHMS`.
 
 
 ## 0.1.0 - 2026-12-20
