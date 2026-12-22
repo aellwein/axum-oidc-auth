@@ -14,11 +14,14 @@ rust-version = "1.88.0"
 # and adds its own features and `optional` where it needs them. Renovate updates the pins here.
 [workspace.dependencies]
 aws-lc-rs = "=1.20.0"
+# The crates of the workspace, which are released together under one version.
+axum-oidc-auth = { path = "crates/axum-oidc-auth", version = "=0.1.0" }
 axum-core = "=0.5.6"
 base64 = "=0.23.1"
 http = "=1.6.0"
 http-body-util = "=0.1.5"
 jsonwebtoken = { version = "=12.0.0", features = ["aws_lc_rs"] }
+redis = { version = "=1.8.5", default-features = false, features = ["tokio-comp", "connection-manager", "script"] }
 reqwest = { version = "=0.13.5", features = ["json"] }
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"

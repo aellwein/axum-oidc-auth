@@ -114,6 +114,27 @@ Without `with_session_store` nothing changes: the stateless cookie is used.
 - A cookie of the stateless kind is ignored once a store is set, so switching logs everybody
   out once.
 
+### Sharing sessions between instances (Redis and Valkey)
+
+`InMemorySessionStore` is for one instance. With several instances, use the store of the crate
+`axum-oidc-auth-redis`, which keeps the sessions in Redis or Valkey:
+
+```toml
+axum-oidc-auth = { version = "0.1", features = ["sessions"] }
+axum-oidc-auth-redis = "0.1"
+```
+
+```rust,ignore
+let client = redis::Client::open("redis://valkey.internal:6379/0")?;
+let manager = redis::aio::ConnectionManager::new(client).await?;
+let config = LoginConfig::new(issuer, client_id, redirect_uri, secret)?
+    .with_session_store(Arc::new(RedisSessionStore::new(manager).with_prefix("my-app")));
+```
+
+All instances need the same session secret and the same prefix. Set the server up so that it does
+not evict keys with an expiry (`noeviction`), and use the primary. The documentation of the crate
+lists what to configure. The store is tested against Valkey, Redis Cluster is not supported.
+
 ### Back-channel logout
 
 When the user logs out at the provider, or an administrator ends their session there, the

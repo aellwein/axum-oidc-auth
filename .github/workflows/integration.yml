@@ -1,0 +1,52 @@
+name: Integration
+
+# The tests that need a server. The Redis store runs against a Valkey that GitHub starts as a
+# service container next to the job. They are in a workflow of their own, so the quick checks of
+# build.yml stay quick and this job can fail by itself, for example when the image cannot be
+# pulled.
+
+on:
+  push:
+  workflow_dispatch:
+
+# Read-only token; the checks need nothing more.
+permissions:
+  contents: read
+
+jobs:
+  valkey:
+    name: integration (valkey)
+    runs-on: ubuntu-latest
+    services:
+      valkey:
+        # Pinned by digest, as every image is. Renovate updates the tag and the digest together.
+        image: valkey/valkey:9.2.2@sha256:4f4df4329a2987d49cc51196136f523cbba2f8bd331cca23a7d85ca058e2d28d
+        ports:
+          - 6379:6379
+        # The job waits until the server answers.
+        options: >-
+          --health-cmd "valkey-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+    env:
+      REDIS_URL: redis://127.0.0.1:6379
+      # Without a server the tests skip. Here that would hide a failure, so they fail instead.
+      REQUIRE_REDIS: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Pinned to master, as the action's README recommends for an explicit toolchain input.
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Test the Redis store
+        run: cargo test -p axum-oidc-auth-redis
