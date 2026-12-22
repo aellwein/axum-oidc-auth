@@ -345,7 +345,92 @@ application.
   ends the session like a wrong subject in the ID token does.
 - The endpoint is not asked when the token endpoint issued no access token.
 
+## Back-channel logout
+
+`OpenID Connect Back-Channel Logout 1.0`: when the user logs out at the provider, or an
+administrator ends the session there, the provider POSTs a signed `logout_token` to the
+application, which then ends the matching sessions. This needs the store: a cookie session
+cannot be revoked, so the endpoint exists only with `with_session_store`.
+
+### Endpoint
+
+`POST` on `LoginConfig::with_backchannel_logout_path` (default `/auth/backchannel-logout`), with
+`application/x-www-form-urlencoded` and the field `logout_token`. The application registers the
+full URL as the back-channel logout URI of the client at the provider. The request comes from the
+provider, not from a browser, so it has no cookie and no CSRF protection beyond the signature.
+
+- A valid token ends the sessions and the answer is `200` with `Cache-Control: no-store`. A token
+  that matches no session is a success too, because the provider may send it for a session that
+  has ended.
+- An invalid token gets `400` and `{"error":"invalid_request"}`. The reason is logged, and the
+  answer says nothing about it. Other methods get `405`.
+- The body is limited in size, like every other body that the crate reads.
+
+### Validation
+
+The logout token is a JWT. It goes through the same checks as an ID token (algorithm allow-list,
+signature against the keys of the provider, issuer, audience = client ID, `exp`), and then:
+
+- `events` has the member `http://schemas.openid.net/event/backchannel-logout`.
+- `jti` is present, and `iat` is present and not older than 5 minutes or more than 1 minute in
+  the future.
+- `sub` or `sid` is present.
+- `nonce` is absent. This is what tells a logout token from an ID token, so that an ID token
+  cannot be replayed as a logout token.
+
+If `sid` is present it decides, and only the sessions with this `sid` end. Otherwise the sessions
+of the `sub` end. A provider that sends both means one session.
+
+### Replay
+
+An old logout token must not end a newer session of the same user. The `iat` window bounds that,
+and the layer remembers each `jti` until the token would have been refused for its age, so a
+second delivery of the same token is answered with `200` and does nothing. This memory is per
+instance. Across instances a replay is possible within the 5 minutes, and it needs a token that
+the provider signed, which an attacker does not have. The memory has a fixed capacity. When it is
+full, new tokens are refused with `400`, and the provider sends them again.
+
+### The store
+
+The store has to find sessions by the subject and by the `sid`, and the keys of the store are
+hashes of random identifiers, so it gets two more values per session. To keep the raw `sub` and
+`sid` out of the store, they are not stored as they are. Each is an HMAC-SHA256 under a key
+derived from the session secret, with its own purpose (`bcl-sub` and `bcl-sid`), as hex.
+
+```rust
+impl NewSession {
+    /// The index values of the session. Both are opaque to the store.
+    pub fn with_index(self, subject: Option<String>, sid: Option<String>) -> Self;
+}
+
+trait SessionStore {
+    /// Deletes every live session that was created with this subject index. Returns how many.
+    fn delete_by_subject(&self, subject_key: &str) -> StoreFuture<'_, usize>;
+    /// Deletes every live session that was created with this `sid` index. Returns how many.
+    fn delete_by_sid(&self, sid_key: &str) -> StoreFuture<'_, usize>;
+}
+```
+
+Both methods are required, so a store cannot forget to support them, and a store that cannot
+find sessions by an index is not a store for an application that wants this. A breaking change
+for implementers of the trait is fine before 1.0.0. The in-memory store keeps the two values with
+each entry and scans its entries, which is cheap for its limit of 10,000 sessions. A Redis store
+would keep a set per index value.
+
+The `sid` comes from the ID token of the login. Without it, a logout token with a `sid` ends
+nothing here, and the provider is expected to send the `sub` as well. The session record is not
+changed: the index values live only in the store entry.
+
+### Tests
+
+- Both kinds of logout token end the right sessions and no others, for one user with several
+  sessions and for another user.
+- Every refusal: wrong signature, issuer, audience, expired, `iat` too old or in the future,
+  missing or wrong event, a `nonce`, no `sub` and no `sid`, no `jti`, and an ID token.
+- A replayed token ends nothing the second time. A newer session survives it.
+- The endpoint is not served without a store, and it refuses `GET`.
+- A store contract test for `delete_by_subject` and `delete_by_sid`, including expired sessions.
+
 ## Later (TODO)
 
-- Back-channel logout, which needs an index by `sub` and `sid` in the store.
 - A Redis store, as a separate crate.
