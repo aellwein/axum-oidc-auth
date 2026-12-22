@@ -26,8 +26,8 @@
 //!
 //! - the signature verifies with a key from the provider's JWKS, and the algorithm is an
 //!   asymmetric one (RSA, RSA-PSS, ECDSA or EdDSA),
-//! - the issuer is the provider's issuer (bound to the provider URL, see
-//!   [`validation::resolve_expected_issuer`]),
+//! - the issuer is the provider's issuer, bound to the provider URL: it must be the provider
+//!   URL itself, unless [`AuthenticationConfigProvider::get_expected_issuer`] names another,
 //! - the audience is one that [`AuthenticationConfigProvider::get_expected_audience`] names,
 //! - `exp` has not passed and `nbf` has,
 //! - the provider is reached over HTTPS (loopback hosts excepted).
@@ -72,12 +72,12 @@ mod clock;
 pub mod config;
 pub mod error;
 mod fetch;
-pub mod jwks;
+mod jwks;
 pub mod layer;
 #[cfg(feature = "login")]
 pub mod login;
-pub mod token;
-pub mod validation;
+mod token;
+mod validation;
 
 // Public re-exports for convenience
 pub use cache::{InMemoryCache, JwksCache};

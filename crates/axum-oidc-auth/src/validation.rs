@@ -32,7 +32,7 @@ fn issuer_matches_provider(issuer: &str, provider_url: &str) -> bool {
 /// # Errors
 /// Returns [`OidcError::ConfigurationError`] if the discovery document names another issuer
 /// than the provider URL and no expected issuer is configured.
-pub fn resolve_expected_issuer(
+pub(crate) fn resolve_expected_issuer(
     config: &impl AuthenticationConfigProvider,
     config_doc: &OidcConfiguration,
 ) -> Result<String, OidcError> {
@@ -87,7 +87,7 @@ fn try_claim_jwks_refresh(cache: &Arc<dyn JwksCache>, jwks_uri: &str, cooldown: 
 ///
 /// # Returns
 /// The OIDC configuration containing the JWKS URI and other provider information
-pub async fn get_oidc_config(
+pub(crate) async fn get_oidc_config(
     cache: &Arc<dyn JwksCache>,
     config_url: &str,
     config: &(impl AuthenticationConfigProvider + Send + Sync),
@@ -136,7 +136,7 @@ pub async fn get_oidc_config(
 ///
 /// # Returns
 /// The validated and deserialized token claims
-pub async fn validate_and_cache_token<T>(
+pub(crate) async fn validate_and_cache_token<T>(
     cache: &Arc<dyn JwksCache>,
     token: &str,
     jwks_uri: &str,
