@@ -76,6 +76,12 @@ pub struct IdpState {
     pub refresh_token_lifetime: Option<serde_json::Value>,
     /// How many refreshes the token endpoint has served.
     pub refreshes: usize,
+    /// Status line and body that the revocation endpoint sends. `200 OK` and nothing if not set.
+    pub revoke_response: Option<(String, String)>,
+    /// How long the revocation endpoint takes to answer, in milliseconds.
+    pub revoke_delay_ms: u64,
+    /// Head and body of every request to the revocation endpoint.
+    pub revocations: Vec<String>,
     /// Head and body of every request to the token endpoint.
     pub token_requests: Vec<String>,
     /// The path of every request the provider received.
@@ -166,6 +172,7 @@ impl Idp {
             "authorization_endpoint": format!("{base}/authorize"),
             "token_endpoint": format!("{base}/token"),
             "end_session_endpoint": format!("{base}/logout"),
+            "revocation_endpoint": format!("{base}/revoke"),
             "jwks_uri": format!("{base}/jwks"),
         })
         .to_string();
@@ -192,6 +199,23 @@ impl Idp {
                         respond(&mut stream, "200 OK", &discovery);
                     }
                     "/jwks" => respond(&mut stream, "200 OK", &jwks),
+                    "/revoke" => {
+                        let delay = {
+                            let mut state = shared.lock().unwrap();
+                            state.revocations.push(format!("{head}{body}"));
+                            state.revoke_delay_ms
+                        };
+                        if delay > 0 {
+                            thread::sleep(std::time::Duration::from_millis(delay));
+                        }
+                        let (status, answer) = shared
+                            .lock()
+                            .unwrap()
+                            .revoke_response
+                            .clone()
+                            .unwrap_or_else(|| ("200 OK".to_string(), String::new()));
+                        respond(&mut stream, &status, &answer);
+                    }
                     "/token" => {
                         let mut state = shared.lock().unwrap();
                         state.token_requests.push(format!("{head}{body}"));

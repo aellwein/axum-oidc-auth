@@ -249,9 +249,19 @@ At the callback:
 - A provider that sends no refresh token is allowed. The session then lasts until `ends_at` and the
   layer logs at info level that it cannot be refreshed.
 
-At logout: delete the record under the session lock, clear the cookie, and end the session at the
-provider as today. Revoking the refresh token (RFC 7009) is a later step. It needs the
-`revocation_endpoint` in `OidcConfiguration`.
+At logout: delete the record, clear the cookie, revoke the tokens at the provider (RFC 7009, see
+below), and end the session at the provider as today.
+
+### Revocation
+
+The record is deleted first, so the session is gone whatever the provider does. Then, if the
+provider announces a `revocation_endpoint` in its discovery document and the configuration allows
+it (`with_token_revocation`, on by default), the layer posts the refresh token and then the access
+token with `token` and `token_type_hint`, and the client authentication of the token endpoint. The
+answer to success is `200` with an empty body. Some providers do not end the access tokens of a
+grant with its refresh token, which is why the access token is revoked too. A failure is logged at
+warn level, and the whole revocation has a time limit of 5 seconds, so a provider that is down or
+slow cannot hold up a logout. A session in a cookie has no tokens, so there is nothing to revoke.
 
 ## The in-memory store
 
@@ -322,7 +332,5 @@ a response without ID token, `invalid_grant`, `server_error`, and a delay.
 ## Later (TODO)
 
 - **Userinfo** after a login or a refresh, to renew claims the ID token does not carry.
-- Revoking the refresh token at logout (RFC 7009), with `revocation_endpoint` in
-  `OidcConfiguration`.
 - Back-channel logout, which needs an index by `sub` and `sid` in the store.
 - A Redis store, as a separate crate.

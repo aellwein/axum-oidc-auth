@@ -69,6 +69,8 @@ pub struct LoginConfig {
     #[cfg(feature = "sessions")]
     pub(super) refresh_leeway: Duration,
     #[cfg(feature = "sessions")]
+    pub(super) revoke_tokens: bool,
+    #[cfg(feature = "sessions")]
     pub(super) session_store: Option<Arc<dyn SessionStore>>,
     pub(super) login_timeout: Duration,
     pub(super) login_path: String,
@@ -177,6 +179,8 @@ impl LoginConfig {
             #[cfg(feature = "sessions")]
             refresh_leeway: DEFAULT_REFRESH_LEEWAY,
             #[cfg(feature = "sessions")]
+            revoke_tokens: true,
+            #[cfg(feature = "sessions")]
             session_store: None,
             login_timeout: Duration::from_secs(10 * 60),
             login_path: "/auth".to_string(),
@@ -214,6 +218,20 @@ impl LoginConfig {
         if !self.scopes.iter().any(|scope| scope == "openid") {
             self.scopes.insert(0, "openid".to_string());
         }
+        self
+    }
+
+    /// Sets whether the logout revokes the tokens of a stored session at the provider (feature
+    /// `sessions`). On by default. It only applies with a session store, and if the provider
+    /// announces a `revocation_endpoint` (RFC 7009).
+    ///
+    /// Without it, a logout ends the session here, but the refresh token stays valid at the
+    /// provider until it expires, and so does the access token. Switch it off if the provider
+    /// revokes more than the application wants, for example all the sessions of the user.
+    #[cfg(feature = "sessions")]
+    #[must_use]
+    pub fn with_token_revocation(mut self, revoke: bool) -> Self {
+        self.revoke_tokens = revoke;
         self
     }
 

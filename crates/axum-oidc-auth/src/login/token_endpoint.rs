@@ -102,6 +102,32 @@ pub(super) async fn post_form<T: DeserializeOwned>(
     basic_auth: Option<(&str, &str)>,
     max_bytes: usize,
 ) -> Result<T, TokenEndpointError> {
+    let mut response = send_form(url, form, basic_auth).await?;
+    let body = read_body_limited(&mut response, max_bytes)
+        .await
+        .map_err(TokenEndpointError::Malformed)?;
+    serde_json::from_slice(&body)
+        .map_err(|e| TokenEndpointError::Malformed(format!("invalid JSON: {e}")))
+}
+
+/// Like [`post_form`], for an endpoint whose answer to success has no content that matters, such
+/// as the revocation endpoint (RFC 7009), which answers `200` with an empty body.
+#[cfg(feature = "sessions")]
+pub(super) async fn post_form_without_answer(
+    url: &str,
+    form: &[(&str, &str)],
+    basic_auth: Option<(&str, &str)>,
+) -> Result<(), TokenEndpointError> {
+    send_form(url, form, basic_auth).await.map(drop)
+}
+
+/// Sends the form and returns the response if its status is a success. An error status becomes
+/// [`TokenEndpointError::Status`] with the `error` code of the body, if there is one.
+async fn send_form(
+    url: &str,
+    form: &[(&str, &str)],
+    basic_auth: Option<(&str, &str)>,
+) -> Result<reqwest::Response, TokenEndpointError> {
     check_url_is_secure(url).map_err(TokenEndpointError::InsecureUrl)?;
     let client = client().map_err(TokenEndpointError::Transport)?;
     let mut request = client.post(url).form(form);
@@ -125,12 +151,7 @@ pub(super) async fn post_form<T: DeserializeOwned>(
             error,
         });
     }
-
-    let body = read_body_limited(&mut response, max_bytes)
-        .await
-        .map_err(TokenEndpointError::Malformed)?;
-    serde_json::from_slice(&body)
-        .map_err(|e| TokenEndpointError::Malformed(format!("invalid JSON: {e}")))
+    Ok(response)
 }
 
 /// Reads the `error` code of an error response (RFC 6749, section 5.2).
@@ -260,6 +281,32 @@ mod tests {
         let url = serve_once(http_response("200 OK", r#"{"id_token":"x"}"#));
         let value = post(&url, 1024).await.expect("parses");
         assert_eq!(value["id_token"], "x");
+    }
+
+    #[cfg(feature = "sessions")]
+    #[tokio::test]
+    async fn an_answer_without_content_is_a_success_when_the_content_does_not_matter() {
+        let url = serve_once(http_response("200 OK", ""));
+        assert_eq!(
+            post_form_without_answer(&url, &[("token", "t")], None).await,
+            Ok(())
+        );
+    }
+
+    #[cfg(feature = "sessions")]
+    #[tokio::test]
+    async fn a_refusal_is_an_error_even_when_the_content_does_not_matter() {
+        let url = serve_once(http_response(
+            "503 Service Unavailable",
+            r#"{"error":"temporarily_unavailable"}"#,
+        ));
+        assert_eq!(
+            post_form_without_answer(&url, &[("token", "t")], None).await,
+            Err(TokenEndpointError::Status {
+                status: 503,
+                error: Some("temporarily_unavailable".into())
+            })
+        );
     }
 
     #[tokio::test]
