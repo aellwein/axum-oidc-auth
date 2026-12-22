@@ -17,7 +17,7 @@ The first release of axum-oidc-auth, a maintained fork of [`axum-oidc-layer`](ht
 - A release workflow. Pushing a signed version tag runs the checks, publishes the crate to crates.io, and creates a draft GitHub release with the crate, its GPG and Sigstore signatures and SLSA provenance.
 - Tests for the bearer token layer, the login flow and the crate root, against a mock identity provider.
 - API documentation for every public item, with examples that are compiled by the test suite. The `missing_docs` lint and a documentation build in CI keep it complete, and docs.rs builds it with all features.
-- [SECURITY.md](SECURITY.md) with private vulnerability reporting, and [CONTRIBUTING.md](CONTRIBUTING.md).
+- [SECURITY.md](https://github.com/aellwein/axum-oidc-auth/blob/main/SECURITY.md) with private vulnerability reporting, and [CONTRIBUTING.md](https://github.com/aellwein/axum-oidc-auth/blob/main/CONTRIBUTING.md).
 
 ### Security
 

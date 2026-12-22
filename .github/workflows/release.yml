@@ -3,7 +3,8 @@ name: Release
 # Runs when a version tag is pushed, for example 0.1.0. The tag is the release version and must
 # be SemVer. The release is made of these steps, and a failed step stops the ones after it:
 #
-#   check_tag  the tag is SemVer, matches Cargo.toml and CHANGELOG.md, is on main and is signed
+#   check_tag  the tag is SemVer, matches the crate's Cargo.toml and CHANGELOG.md, is on main and is
+#              signed
 #   checks     format, clippy, tests, documentation and a dry run of the publication
 #   package    builds the crate and signs it (GPG and Sigstore)
 #   publish    publishes the crate to crates.io
@@ -26,6 +27,8 @@ on:
 env:
   CARGO_TERM_COLOR: always
   CRATE: axum-oidc-auth
+  # Where the crate is in the workspace. Its Cargo.toml and CHANGELOG.md are in this folder.
+  CRATE_DIR: crates/axum-oidc-auth
 
 permissions:
   contents: read
@@ -66,13 +69,13 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          crate_version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          crate_version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "${CRATE_DIR}/Cargo.toml" | head -n 1)
           if [ "$crate_version" != "$VERSION" ]; then
-            echo "::error::Cargo.toml has version '$crate_version', but the tag is '$VERSION'"
+            echo "::error::${CRATE_DIR}/Cargo.toml has version '$crate_version', but the tag is '$VERSION'"
             exit 1
           fi
-          if ! awk -v v="$VERSION" '$1 == "##" && $2 == v && $3 == "-" && $4 ~ /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/ { found = 1 } END { exit !found }' CHANGELOG.md; then
-            echo "::error::CHANGELOG.md has no entry '## $VERSION - YYYY-MM-DD'"
+          if ! awk -v v="$VERSION" '$1 == "##" && $2 == v && $3 == "-" && $4 ~ /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/ { found = 1 } END { exit !found }' "${CRATE_DIR}/CHANGELOG.md"; then
+            echo "::error::${CRATE_DIR}/CHANGELOG.md has no entry '## $VERSION - YYYY-MM-DD'"
             exit 1
           fi
 
@@ -141,7 +144,7 @@ jobs:
 
       # Packages the crate and builds it from the package, the way crates.io users get it.
       - name: Dry run of the publication
-        run: cargo publish --dry-run
+        run: cargo publish --dry-run -p "${CRATE}"
 
   # Builds the crate once and signs it. This runs before the publication on purpose: a problem
   # with the signing key stops the release before anything is published.
@@ -170,7 +173,7 @@ jobs:
         env:
           VERSION: ${{ needs.check_tag.outputs.version }}
         run: |
-          cargo package
+          cargo package -p "${CRATE}"
           mkdir dist
           cp "target/package/${CRATE}-${VERSION}.crate" dist/
 
@@ -256,7 +259,7 @@ jobs:
           if [ "$status" = "200" ]; then
             echo "Version ${VERSION} is already on crates.io, nothing to publish."
           else
-            cargo publish
+            cargo publish -p "${CRATE}"
           fi
 
   # Creates the GitHub release as a draft, with the notes from the changelog and the signed crate.
@@ -288,7 +291,7 @@ jobs:
             $1 == "##" && $2 == v { found = 1; next }
             found && $1 == "##" { exit }
             found { print }
-          ' CHANGELOG.md > notes.md
+          ' "${CRATE_DIR}/CHANGELOG.md" > notes.md
           if [ ! -s notes.md ]; then
             echo "::error::the changelog entry for ${VERSION} is empty"
             exit 1
