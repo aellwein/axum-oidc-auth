@@ -7,7 +7,8 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 documentation = "https://docs.rs/axum-oidc-auth"
-readme = "README.md"
+# The README of the repository is the README of the crate.
+readme = "../../README.md"
 keywords = ["axum", "oidc", "jwt", "authentication", "middleware"]
 categories = ["web-programming", "authentication"]
 rust-version.workspace = true

@@ -1,27 +1,83 @@
-# axum-oidc-auth
+# Axum OIDC Auth
 
-OpenID Connect for [Axum](https://github.com/tokio-rs/axum): bearer token validation and browser
-login with PKCE. This repository is a Cargo workspace. Every crate lives in its own folder under
-`crates/`, has its own README and changelog, and is released on its own.
+[![Crates.io](https://img.shields.io/crates/v/axum-oidc-auth.svg)](https://crates.io/crates/axum-oidc-auth)
+[![Documentation](https://docs.rs/axum-oidc-auth/badge.svg)](https://docs.rs/axum-oidc-auth)
+[![codecov](https://codecov.io/gh/aellwein/axum-oidc-auth/graph/badge.svg?token=oMsLz7f3UJ)](https://codecov.io/gh/aellwein/axum-oidc-auth)
+[![License](https://img.shields.io/crates/l/axum-oidc-auth.svg)](https://github.com/aellwein/axum-oidc-auth/blob/main/LICENSE)
 
-| Crate                                       | What it is                                                | Docs                                                      |
-|---------------------------------------------|-----------------------------------------------------------|-----------------------------------------------------------|
-| [`axum-oidc-auth`](crates/axum-oidc-auth)   | The tower layers for bearer tokens and the browser login  | [crates.io](https://crates.io/crates/axum-oidc-auth), [docs.rs](https://docs.rs/axum-oidc-auth) |
+A configurable OIDC (OpenID Connect) authentication layer for [Axum](https://github.com/tokio-rs/axum) web applications. This crate provides JWT token validation with intelligent caching for optimal performance and supports pluggable cache backends.
 
-Start with the [README of the crate](crates/axum-oidc-auth/README.md).
+> This crate is a maintained fork of [`axum-oidc-layer`](https://github.com/adiepenbrock/axum-oidc-layer)
+> by Andreas Diepenbrock. It keeps the bearer token layer and adds a security review's fixes
+> (see the changelog of the pull requests) and a browser login flow. Thanks to the original author.
 
-## Working in the workspace
+## Features
 
-```bash
-cargo test --all-features   # every crate, with all features
-cargo test                  # every crate, with the default features
+- **Bearer token layer**: validates JWTs against the provider's keys, with issuer, audience,
+  `exp` and `nbf` checks, and caches what it can.
+- **Browser login** (feature `login`): authorization code flow with PKCE, an encrypted session
+  cookie and logout.
+- **Pluggable cache**: bring your own cache backend, for example Redis.
+- **Typed errors**: every failure maps to the right HTTP response.
+
+## Quick start
+
+Add the crate to your `Cargo.toml`:
+
+```toml
+[dependencies]
+axum-oidc-auth = "0.1"
 ```
 
-Design notes for larger changes are in [docs/design](docs/design).
+Validate bearer tokens on a route:
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Security problems are reported privately, see
-[SECURITY.md](SECURITY.md).
+```rust
+use axum::{routing::get, Router};
+use axum_oidc_auth::{AuthenticationConfigProvider, Claims, OidcAuthenticationLayer};
+
+#[derive(Clone)]
+struct AppConfig;
+
+impl AuthenticationConfigProvider for AppConfig {
+    fn get_provider_url(&self) -> String {
+        "https://your-oidc-provider.com".to_string()
+    }
+
+    fn get_openid_configuration_url(&self) -> Option<String> {
+        None // uses /.well-known/openid-configuration
+    }
+
+    fn get_expected_audience(&self) -> Option<Vec<String>> {
+        Some(vec!["my-api".to_string()])
+    }
+}
+
+async fn protected(claims: Claims) -> String {
+    format!("Hello, user {}!", claims.sub)
+}
+
+let app = Router::new()
+    .route("/protected", get(protected))
+    .layer(OidcAuthenticationLayer::<AppConfig, Claims>::new(AppConfig));
+```
+
+The audience is required. For users who log in with a browser, enable the `login` feature, see
+[Browser login](https://github.com/aellwein/axum-oidc-auth/blob/main/docs/login.md).
+
+## Documentation
+
+- [Bearer token validation](https://github.com/aellwein/axum-oidc-auth/blob/main/docs/bearer-tokens.md): usage, custom claims, issuer, audience and
+  configuration.
+- [Browser login](https://github.com/aellwein/axum-oidc-auth/blob/main/docs/login.md): the `login` feature, how it is secured, server-side sessions and
+  what the limits are.
+- [Caching](https://github.com/aellwein/axum-oidc-auth/blob/main/docs/caching.md): what is cached, for how long, and custom cache backends.
+- [Providers](https://github.com/aellwein/axum-oidc-auth/blob/main/docs/providers.md): settings for Auth0, Keycloak and Google.
+- [Changelog](https://github.com/aellwein/axum-oidc-auth/blob/main/crates/axum-oidc-auth/CHANGELOG.md): what changed in each release.
+- API reference on [docs.rs](https://docs.rs/axum-oidc-auth).
+
+All documentation is in [docs](https://github.com/aellwein/axum-oidc-auth/blob/main/docs/README.md). To contribute, see
+[CONTRIBUTING.md](https://github.com/aellwein/axum-oidc-auth/blob/main/CONTRIBUTING.md). To report a vulnerability, see [SECURITY.md](https://github.com/aellwein/axum-oidc-auth/blob/main/SECURITY.md).
 
 ## License
 
-Apache-2.0, see [LICENSE](LICENSE).
+Apache-2.0, see [LICENSE](https://github.com/aellwein/axum-oidc-auth/blob/main/LICENSE).
