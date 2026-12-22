@@ -439,6 +439,133 @@ changed: the index values live only in the store entry.
 - The endpoint is not served without a store, and it refuses `GET`.
 - A store contract test for `delete_by_subject` and `delete_by_sid`, including expired sessions.
 
+## Redis store
+
+A second crate, `axum-oidc-auth-redis` (`crates/axum-oidc-auth-redis`), with `RedisSessionStore`,
+a `SessionStore` for several instances that share their sessions. The main crate does not depend
+on it, and the crate depends on `axum-oidc-auth` with the `sessions` feature. All the crates of the
+workspace have one version and are released together.
+
+### Client and API
+
+- The client is the `redis` crate, version 1.8.5 (exact pin, like the other dependencies), with
+  the features `tokio-comp`, `connection-manager` and `script`. Its minimum Rust version is 1.88,
+  the same as ours. Version 2 of the crate is a release candidate that needs Rust 1.96, so it is
+  not used.
+- `RedisSessionStore::new(manager: redis::aio::ConnectionManager)`. The application builds the
+  manager, so TLS, passwords, the database and Sentinel stay its configuration, and the manager
+  reconnects by itself. `with_prefix(prefix)` sets the prefix of all the keys (default
+  `axum-oidc-auth`), for several applications in one Redis.
+- A store is cheap to clone and `Arc` is what `with_session_store` takes, as for every store.
+- The store is tested against Valkey. It uses plain commands and Lua scripts only, which Redis
+  (6.0 or newer) has too, so it should work with Redis. Redis itself is not tested, and the
+  documentation of the crate says so.
+- Not supported in the first version: Redis Cluster. The scripts touch several keys, which sit in
+  different slots in a cluster. It can come later, with hash tags.
+
+### Keys
+
+All keys start with the prefix and a letter that says what they are:
+
+| Key                    | Type | Holds                                                    |
+| ---------------------- | ---- | -------------------------------------------------------- |
+| `<prefix>:s:<key>`     | hash | the session: `d` data, `v` version, `u` subject, `i` sid |
+| `<prefix>:u:<subject>` | set  | the keys of the sessions with this subject index value   |
+| `<prefix>:i:<sid>`     | set  | the keys of the sessions with this sid index value       |
+
+`<key>`, `<subject>` and `<sid>` are the opaque values of the layer, which are hex strings of 64
+characters, so they hold nothing that needs escaping. The data is binary-safe in a hash field.
+
+The expiry of a session is the expiry of its key (`PEXPIRE`, in milliseconds, at least 1 and at
+most what Redis takes). Redis ends the session, and the store has no sweep and no background task.
+
+### Operations
+
+Every write is one Lua script, so each operation is atomic. A script gets the session key in `KEYS`
+and the prefix and the arguments in `ARGV`, and builds the keys of the index sets from the stored
+index values. That is why the scripts do not work in a cluster.
+
+- **`create`**: if the key exists, the answer is `AlreadyExists`, which is `StoreError::AlreadyExists`.
+  Otherwise it writes the hash with version 1, sets the expiry, adds the key to the sets of its
+  index values, and raises the expiry of each set to the one of the session if that is later.
+- **`load`**: `HMGET d v`. A key that does not exist, or that has expired, is `None`. This is a
+  plain command and needs no script.
+- **`replace`**: if the key is gone, `NotFound`. If the stored version is not the expected one,
+  `VersionConflict`. Otherwise it writes `d` and the version plus one, and leaves the expiry as it
+  is. A replace never creates a session that is gone.
+- **`delete`**: removes the key from the sets of its index values, and deletes the hash. A key
+  that is not there is no error.
+- **`extend`**: if the key exists, sets its expiry, raises the expiry of its index sets with it, and
+  answers `true`. Otherwise `false`. The sets must not expire before their sessions, or a
+  back-channel logout would miss a live session.
+- **`delete_by_subject`, `delete_by_sid`**: reads the set, deletes each session in it that still
+  exists, deletes the set, and answers how many sessions it deleted. A member whose session has
+  expired is skipped and not counted, because Redis drops the session without telling the set.
+
+The sets can hold stale members for a while. They are no problem for the answers, and they go with
+the set, which expires with its last session. The size of a set is the number of live sessions of
+one user or one `sid`, which is small.
+
+The scripts are loaded with `EVALSHA` and fall back to `EVAL` (the `Script` type of the client).
+
+### Errors
+
+An error of Redis or of the connection is `StoreError::backend`, with the error of the client as
+its source. The text names no address, user or password, because the client does not put them in
+its errors, and the layer logs only the text of the store error.
+
+### What the operator has to do
+
+These go into the documentation of the crate:
+
+- The eviction policy must not drop sessions. A `volatile-*` policy evicts keys with an expiry,
+  which is all of them, when the memory is full. Use `noeviction`, or a database of its own.
+- Sessions that are not written to disk are lost when Redis restarts. Persistence (AOF) is the
+  operator's choice, and a lost session means a login again.
+- Use the primary. A replica can be behind, which breaks the compare-and-set of `replace`.
+- The store holds sealed data. Redis does not see claims or tokens, and the index values are HMACs.
+
+### The conformance suite
+
+The checks that every store has to pass move from `tests/session_store.rs` into a public module
+of `axum-oidc-auth`, behind the cargo feature `store-conformance` (it implies `sessions`):
+
+```rust
+pub async fn check_store_contract(store: &dyn SessionStore);
+pub async fn check_store_expiry(store: &dyn SessionStore);
+pub async fn check_store_index(store: &dyn SessionStore);
+pub async fn check_store_index_expiry(store: &dyn SessionStore);
+```
+
+The functions panic with a message when a check fails, so they run in any test framework. The
+in-memory store, the Redis store and the store of someone else run the same checks, and a store
+author finds the contract in one place. The module is test support, so it may panic, and it is
+documented as not for production use.
+
+### Tests
+
+- The conformance suite against a Valkey. A store that is given one `ConnectionManager` is also
+  run through the layer: login, refresh and back-channel logout against the mock provider.
+- Two stores with the same server and the same prefix share the sessions, and with different
+  prefixes they do not.
+- A session that expires in the server is gone for `load`, `replace` and `delete_by_*`, and its index
+  entries do not count. `extend` keeps the index sets alive as long as the session.
+- A store with a closed connection answers with a backend error and does not panic.
+- The tests read `REDIS_URL`, the address of a Valkey (the name is the one of the client). Without
+  it they are skipped with a message, unless `REQUIRE_REDIS=1` is set, which CI sets, so a missing
+  server cannot pass unnoticed. CI starts a Valkey service container, pinned by digest, in its own
+  workflow (`integration.yml`), so the quick checks of `build.yml` stay quick. Its job is a required
+  check of the `main` ruleset, which is added once the job has run, because a required check that
+  has never reported blocks every pull request. On a computer, a Valkey in a container does.
+
+### Release
+
+The release workflow has to publish more than one crate: the tag is checked against the version
+of every crate and its changelog, the checks run for the whole workspace, the crates are published
+in the order of their dependencies (`axum-oidc-auth` first), and each crate is signed and gets its
+own provenance. The first release with the new crate is the first test of that. It is a separate
+change.
+
 ## Later (TODO)
 
-- A Redis store, as a separate crate.
+- Redis Cluster for the Redis store, with hash tags.
