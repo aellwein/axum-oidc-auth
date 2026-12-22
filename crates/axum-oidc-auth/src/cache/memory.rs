@@ -117,7 +117,7 @@ impl JwksCache for InMemoryCache {
             key.to_string(),
             CacheEntry {
                 data: value,
-                expires_at: now + ttl,
+                expires_at: crate::clock::deadline(now, ttl),
             },
         );
     }
@@ -142,6 +142,13 @@ mod tests {
         let cache = InMemoryCache::new();
         cache.set("a", "1".to_string(), Duration::ZERO);
         assert_eq!(cache.get("a"), None);
+    }
+
+    #[test]
+    fn a_lifetime_that_does_not_fit_does_not_panic() {
+        let cache = InMemoryCache::new();
+        cache.set("a", "1".to_string(), Duration::MAX);
+        assert_eq!(cache.get("a"), Some("1".to_string()));
     }
 
     #[test]

@@ -56,12 +56,12 @@ pub fn extract_bearer_token(req: &Request) -> Result<String, OidcError> {
 pub fn extract_token_ttl(token: &str) -> Duration {
     // Decode without verification to extract the exp claim
     let parts: Vec<&str> = token.split('.').collect();
-    if parts.len() != 3 {
+    let [_, payload, _] = parts.as_slice() else {
         return DEFAULT_TOKEN_TTL;
-    }
+    };
 
     // Decode the payload (second part)
-    let Ok(payload) = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(parts[1]) else {
+    let Ok(payload) = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(payload) else {
         return DEFAULT_TOKEN_TTL;
     };
 
@@ -81,11 +81,8 @@ pub fn extract_token_ttl(token: &str) -> Duration {
                     .unwrap_or_default()
                     .as_secs();
 
-                if exp > now {
-                    Duration::from_secs(exp - now)
-                } else {
-                    Duration::from_secs(0) // Token already expired
-                }
+                // A token that already expired gets zero.
+                Duration::from_secs(exp.saturating_sub(now))
             },
         )
 }

@@ -82,10 +82,9 @@ impl IntoResponse for OidcError {
             builder = builder.header(http::header::WWW_AUTHENTICATE, challenge);
         }
         builder.body(Body::from(message)).unwrap_or_else(|_| {
-            Response::builder()
-                .status(StatusCode::INTERNAL_SERVER_ERROR)
-                .body(Body::empty())
-                .unwrap()
+            let mut response = Response::new(Body::empty());
+            *response.status_mut() = StatusCode::INTERNAL_SERVER_ERROR;
+            response
         })
     }
 }

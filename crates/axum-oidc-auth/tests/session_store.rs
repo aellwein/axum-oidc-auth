@@ -3,6 +3,15 @@
 //! `check_store_contract` states what every [`SessionStore`] has to do. It is written against the
 //! trait, so a store of another crate can run the same checks.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable,
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects
+)]
+
 use std::{sync::Arc, thread, time::Duration};
 
 use axum_oidc_auth::login::{
@@ -244,4 +253,16 @@ async fn the_debug_output_does_not_show_sessions() {
     let shown = format!("{store:?}");
     assert!(!shown.contains("secret-record"), "{shown}");
     assert!(shown.contains("capacity"), "{shown}");
+}
+
+#[tokio::test]
+async fn a_lifetime_that_does_not_fit_does_not_panic() {
+    let store = InMemorySessionStore::new();
+    store
+        .create("a", new_session("a", Duration::MAX))
+        .await
+        .unwrap();
+    assert!(store.load("a").await.unwrap().is_some());
+    assert!(store.extend("a", Duration::MAX).await.unwrap());
+    assert!(store.load("a").await.unwrap().is_some());
 }

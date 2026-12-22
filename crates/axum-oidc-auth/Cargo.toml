@@ -61,3 +61,6 @@ required-features = ["sessions"]
 [[test]]
 name = "login_refresh"
 required-features = ["sessions"]
+
+[lints]
+workspace = true

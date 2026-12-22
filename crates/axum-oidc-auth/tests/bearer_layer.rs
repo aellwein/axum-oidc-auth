@@ -1,6 +1,15 @@
 //! The bearer token layer, from the `Authorization` header to the handler, against a mock
 //! provider.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable,
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects
+)]
+
 mod common;
 
 use std::{convert::Infallible, future::Future, pin::Pin, sync::Arc, time::Duration};

@@ -1,5 +1,14 @@
 //! The login flow from the first redirect to the session, against a mock provider.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable,
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects
+)]
+
 mod common;
 
 use std::{convert::Infallible, future::Future, pin::Pin};

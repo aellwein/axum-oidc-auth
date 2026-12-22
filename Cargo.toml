@@ -28,3 +28,14 @@ thiserror = "=2.0.21"
 tokio = "=1.55.0"
 tower = { version = "=0.5.3", features = ["futures-util"] }
 tracing = { version = "=0.1.45", default-features = false, features = ["std"] }
+
+# The crates must not panic on input from the network or from a cookie. Tests may.
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+unreachable = "deny"
+todo = "deny"
+unimplemented = "deny"
+indexing_slicing = "deny"
+arithmetic_side_effects = "deny"

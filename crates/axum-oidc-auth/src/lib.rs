@@ -59,6 +59,7 @@
 //! let layer = OidcAuthenticationLayer::<MyConfig, Claims>::new(MyConfig);
 //! ```
 
+#![cfg_attr(test, allow(clippy::arithmetic_side_effects))]
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
@@ -71,6 +72,7 @@ use reqwest::StatusCode;
 
 // Module declarations
 pub mod cache;
+mod clock;
 pub mod config;
 pub mod error;
 mod fetch;
