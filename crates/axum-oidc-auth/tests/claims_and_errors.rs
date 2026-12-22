@@ -1,4 +1,4 @@
-//! The `Claims` extractor and the legacy error type of the crate root.
+//! The `Claims` extractor and its rejection.
 
 #![allow(
     clippy::unwrap_used,
@@ -9,14 +9,9 @@
     clippy::arithmetic_side_effects
 )]
 
-use std::error::Error;
-
-use axum_core::{
-    extract::FromRequestParts,
-    response::{IntoResponse, Response},
-};
-use axum_oidc_auth::{AuthenticationError, Claims};
-use http::{Request, StatusCode, header, request::Parts};
+use axum_core::{extract::FromRequestParts, response::IntoResponse};
+use axum_oidc_auth::{Claims, OidcError};
+use http::{Request, StatusCode, request::Parts};
 
 fn parts_with(claims: Option<Claims>) -> Parts {
     let mut request = Request::builder().body(()).unwrap();
@@ -24,12 +19,6 @@ fn parts_with(claims: Option<Claims>) -> Parts {
         request.extensions_mut().insert(claims);
     }
     request.into_parts().0
-}
-
-fn challenge(response: &Response) -> &str {
-    response.headers()[header::WWW_AUTHENTICATE]
-        .to_str()
-        .unwrap()
 }
 
 #[tokio::test]
@@ -51,38 +40,11 @@ async fn the_extractor_refuses_a_request_the_layer_did_not_validate() {
         .await
         .unwrap_err();
 
-    assert!(matches!(rejection, AuthenticationError::InvalidToken));
-    assert_eq!(rejection.into_response().status(), StatusCode::UNAUTHORIZED);
-}
-
-#[test]
-fn the_invalid_token_error_names_the_invalid_token_challenge() {
-    let response = AuthenticationError::InvalidToken.into_response();
-
-    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-    assert_eq!(challenge(&response), r#"Bearer error="invalid_token""#);
-}
-
-#[test]
-fn the_missing_token_error_gets_a_plain_challenge() {
-    let response = AuthenticationError::MissingToken.into_response();
-
-    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-    assert_eq!(challenge(&response), "Bearer");
-}
-
-#[test]
-fn the_errors_describe_themselves() {
+    assert!(matches!(rejection, OidcError::ConfigurationError(_)));
     assert_eq!(
-        AuthenticationError::InvalidToken.to_string(),
-        "Invalid token"
+        rejection.into_response().status(),
+        StatusCode::INTERNAL_SERVER_ERROR
     );
-    assert_eq!(
-        AuthenticationError::MissingToken.to_string(),
-        "Missing token"
-    );
-    let error: &dyn Error = &AuthenticationError::InvalidToken;
-    assert!(error.source().is_none());
 }
 
 #[test]

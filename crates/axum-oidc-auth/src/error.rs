@@ -17,6 +17,7 @@ use reqwest::StatusCode;
 /// | [`InvalidToken`](Self::InvalidToken), [`ValidationError`](Self::ValidationError), [`MissingKid`](Self::MissingKid) | 401 | `Bearer error="invalid_token"` |
 /// | [`ConfigurationError`](Self::ConfigurationError), [`JwksError`](Self::JwksError), [`CacheError`](Self::CacheError) | 500 | none |
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum OidcError {
     /// The token cannot be used: it is malformed, or it names a signing key that the provider
     /// does not publish. The text is for logs.

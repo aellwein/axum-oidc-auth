@@ -33,6 +33,10 @@ All notable changes to axum-oidc-auth are listed here, newest first. The format 
 - **Breaking:** `OidcConfiguration` has the new optional fields `revocation_endpoint` and `userinfo_endpoint`. Code that builds the struct with a literal has to set them (`None` is fine).
 - `LoginConfig::with_session_max_age` is the absolute lifetime of a stored session, and defaults to 6 hours with a store. Without a store it stays at 30 minutes.
 - When the token request of a login fails, the page names a general reason, for example "the provider refused the request", and no longer the HTTP status or the text of a transport error. Nothing the provider sent is shown.
+- **Breaking:** API freeze: `OidcError`, `LoginRejection` and `ClientAuth` are `#[non_exhaustive]`, so a variant can be added without a breaking release. A `match` on them needs a wildcard arm.
+- **Breaking:** the `Claims` extractor rejects with `OidcError`, and `AuthenticationError` is removed. A request that the layer did not validate now gets `500` (`OidcError::ConfigurationError`) and not `401`, because it means that the layer is not installed for the route.
+- **Breaking:** `TokenCacheKey`, `ConfigCacheKey` and `JwkCacheKey` are no longer public. `JwksCache` takes plain `&str` keys, so an implementation never needed them.
+
 
 ## 0.1.0 - 2026-12-20
 

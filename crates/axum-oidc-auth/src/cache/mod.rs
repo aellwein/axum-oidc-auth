@@ -67,10 +67,11 @@ fn to_hex(bytes: &[u8]) -> String {
 /// A cache hit skips signature verification, so the key must be collision resistant:
 /// it is the SHA-256 digest of the token and its validation context.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct TokenCacheKey(String);
+pub(crate) struct TokenCacheKey(String);
 
 impl TokenCacheKey {
     /// Creates a cache key from a JWT token by hashing it with SHA-256.
+    #[cfg(test)]
     #[must_use]
     pub fn from_token(token: &str) -> Self {
         let mut hasher = Sha256::new();
@@ -121,7 +122,7 @@ impl TokenCacheKey {
 ///
 /// Prevents accidentally mixing config cache keys with other cache key types.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct ConfigCacheKey(String);
+pub(crate) struct ConfigCacheKey(String);
 
 impl ConfigCacheKey {
     /// Creates a cache key for OIDC configuration.
@@ -141,7 +142,7 @@ impl ConfigCacheKey {
 ///
 /// Prevents accidentally mixing JWK cache keys with other cache key types.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct JwkCacheKey(String);
+pub(crate) struct JwkCacheKey(String);
 
 impl JwkCacheKey {
     /// Creates a cache key for a specific JWK.
