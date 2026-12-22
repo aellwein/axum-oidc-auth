@@ -3,7 +3,7 @@
 //! This module provides caching traits and type-safe cache key wrappers
 //! to efficiently store OIDC configuration, JWKS keys, and token validation results.
 
-use std::{fmt::Write as _, time::Duration};
+use std::{fmt::Write as _, future::Future, pin::Pin, time::Duration};
 
 use sha2::{Digest, Sha256};
 
@@ -11,33 +11,61 @@ pub mod memory;
 
 pub use memory::InMemoryCache;
 
-/// Trait for caching `JWKS` keys and `OIDC` configuration.
+/// The future that the methods of [`Cache`] return.
 ///
-/// This trait allows users to implement custom caching strategies,
-/// such as Redis, database, or custom in-memory implementations.
+/// It is boxed so that a cache can be used as `Arc<dyn Cache>`.
+pub type CacheFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// Where the layers keep what they learn about the provider.
 ///
-/// The cache holds three kinds of values, each under a key from this module: the discovery
-/// document, the individual signing keys, and the claims of tokens that were validated.
+/// A cache can be a local map or a shared backend such as Redis or Valkey, so that several
+/// instances of an application share what one of them has fetched. The layers keep three kinds
+/// of values in it, each under its own key: the discovery document, the individual signing
+/// keys, and the claims of tokens that were validated.
 ///
 /// # Implementing it
 ///
 /// - [`get`](Self::get) must never return an entry whose time to live has passed. A validated
 ///   token that is served after it expired would be accepted without a check.
-/// - [`set`](Self::set) may drop an entry, for example when the cache is full. That only costs
-///   a cache miss.
-/// - The methods are called on the request path, so they must not block for long.
+/// - The methods cannot fail. A cache that cannot reach its backend answers a miss from `get`
+///   and drops the value in `set`: that only costs a request to the provider.
+/// - [`set`](Self::set) may drop an entry, for example when the cache is full.
+/// - The methods are called on the request path, so they must not take long. Set a timeout
+///   on the backend.
+/// - [`set_if_absent`](Self::set_if_absent) has a default that checks and sets in two steps. A
+///   backend that can do it in one (`SET NX PX` in Redis) should override it.
 /// - The values contain the claims of validated tokens. Treat them like the tokens
 ///   themselves: do not log them, and protect a shared backend such as Redis accordingly.
 ///   The keys are SHA-256 digests, so they do not reveal the token.
 ///
 /// [`InMemoryCache`] is the default implementation.
-pub trait JwksCache: Send + Sync {
+pub trait Cache: Send + Sync {
     /// Retrieves a cached value by key.
     /// Returns `None` if the key doesn't exist or has expired.
-    fn get(&self, key: &str) -> Option<String>;
+    fn get<'a>(&'a self, key: &'a str) -> CacheFuture<'a, Option<String>>;
 
     /// Stores a value in the cache with the specified TTL.
-    fn set(&self, key: &str, value: String, ttl: Duration);
+    fn set<'a>(&'a self, key: &'a str, value: String, ttl: Duration) -> CacheFuture<'a, ()>;
+
+    /// Stores a value only if there is no live entry under the key, and tells whether it did.
+    ///
+    /// The layers use it to let one request in each cooldown window download the signing keys.
+    /// The default checks and then sets, so two callers at the same moment can both succeed,
+    /// which only costs one more download.
+    fn set_if_absent<'a>(
+        &'a self,
+        key: &'a str,
+        value: String,
+        ttl: Duration,
+    ) -> CacheFuture<'a, bool> {
+        Box::pin(async move {
+            if self.get(key).await.is_some() {
+                return false;
+            }
+            self.set(key, value, ttl).await;
+            true
+        })
+    }
 }
 
 /// Feeds one field into the hasher with a length prefix.

@@ -10,7 +10,7 @@ use serde::de::DeserializeOwned;
 use tower::{BoxError, Layer, Service};
 
 use crate::{
-    cache::{InMemoryCache, JwksCache},
+    cache::{Cache, InMemoryCache},
     config::{AuthenticationConfigProvider, resolve_expected_audience},
     token::extract_bearer_token,
     validation::{get_oidc_config, resolve_expected_issuer, validate_and_cache_token},
@@ -28,7 +28,7 @@ use crate::{
 #[derive(Clone)]
 pub struct OidcAuthenticationLayer<C, T> {
     config: C,
-    cache: Arc<dyn JwksCache>,
+    cache: Arc<dyn Cache>,
     _ty: PhantomData<T>,
 }
 
@@ -44,7 +44,7 @@ where
 
     /// Creates a new `OidcAuthenticationLayer` with the given configuration and custom cache implementation.
     #[must_use]
-    pub fn with_cache(config: C, cache: Arc<dyn JwksCache>) -> Self {
+    pub fn with_cache(config: C, cache: Arc<dyn Cache>) -> Self {
         Self {
             config,
             cache,
@@ -82,7 +82,7 @@ where
 pub struct OidcAuthenticationService<S, C, T> {
     inner: S,
     config: C,
-    cache: Arc<dyn JwksCache>,
+    cache: Arc<dyn Cache>,
     _ty: PhantomData<T>,
 }
 

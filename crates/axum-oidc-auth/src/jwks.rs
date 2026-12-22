@@ -9,7 +9,7 @@ use jsonwebtoken::{
 use serde::de::DeserializeOwned;
 
 use crate::{
-    cache::{JwkCacheKey, JwksCache},
+    cache::{Cache, JwkCacheKey},
     config::AuthenticationConfigProvider,
     error::OidcError,
     fetch::{MAX_DOCUMENT_BYTES, get_json_limited},
@@ -130,7 +130,7 @@ fn decode_token<T: DeserializeOwned>(
 /// # Returns
 /// The JWK corresponding to the requested key ID, or an error if not found
 pub(crate) async fn fetch_and_cache_jwks(
-    cache: &Arc<dyn JwksCache>,
+    cache: &Arc<dyn Cache>,
     jwks_uri: &str,
     config: &(impl AuthenticationConfigProvider + Send + Sync),
     requested_kid: &str,
@@ -146,7 +146,9 @@ pub(crate) async fn fetch_and_cache_jwks(
         if let Some(kid) = &jwk.common.key_id {
             let jwk_cache_key = JwkCacheKey::from_jwks_uri_and_kid(jwks_uri, kid);
             if let Ok(serialized) = serde_json::to_string(jwk) {
-                cache.set(jwk_cache_key.as_str(), serialized, jwks_cache_ttl);
+                cache
+                    .set(jwk_cache_key.as_str(), serialized, jwks_cache_ttl)
+                    .await;
             }
         }
     }

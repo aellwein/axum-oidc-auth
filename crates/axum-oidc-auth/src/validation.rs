@@ -1,12 +1,12 @@
 //! High-level token validation and OIDC configuration management.
 
-use std::{sync::Arc, sync::Mutex, time::Duration};
+use std::{sync::Arc, time::Duration};
 
 use jsonwebtoken::decode_header;
 use serde::de::DeserializeOwned;
 
 use crate::{
-    cache::{ConfigCacheKey, JwkCacheKey, JwksCache, TokenCacheKey},
+    cache::{Cache, ConfigCacheKey, JwkCacheKey, TokenCacheKey},
     config::{AuthenticationConfigProvider, OidcConfiguration},
     error::OidcError,
     fetch::{MAX_DOCUMENT_BYTES, get_json_limited},
@@ -54,24 +54,18 @@ fn token_cache_ttl(token: &str, config: &impl AuthenticationConfigProvider) -> D
     extract_token_ttl(token).min(config.get_token_cache_max_ttl())
 }
 
-/// Serializes the check-and-set in [`try_claim_jwks_refresh`]. It is never held across an await.
-static JWKS_REFRESH_LOCK: Mutex<()> = Mutex::new(());
-
 /// Claims the right to download the JWKS from `jwks_uri`.
 ///
 /// Returns `true` for the first caller in each `cooldown` window and `false` for everyone
 /// else. The claim is recorded before the download starts, so a slow or failing provider
 /// is not hit again until the cooldown has passed.
-fn try_claim_jwks_refresh(cache: &Arc<dyn JwksCache>, jwks_uri: &str, cooldown: Duration) -> bool {
-    let _guard = JWKS_REFRESH_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+async fn try_claim_jwks_refresh(
+    cache: &Arc<dyn Cache>,
+    jwks_uri: &str,
+    cooldown: Duration,
+) -> bool {
     let key = format!("jwks-refresh:{jwks_uri}");
-    if cache.get(&key).is_some() {
-        return false;
-    }
-    cache.set(&key, "1".to_string(), cooldown);
-    true
+    cache.set_if_absent(&key, "1".to_string(), cooldown).await
 }
 
 /// Fetches or retrieves OIDC configuration from cache.
@@ -88,14 +82,14 @@ fn try_claim_jwks_refresh(cache: &Arc<dyn JwksCache>, jwks_uri: &str, cooldown: 
 /// # Returns
 /// The OIDC configuration containing the JWKS URI and other provider information
 pub(crate) async fn get_oidc_config(
-    cache: &Arc<dyn JwksCache>,
+    cache: &Arc<dyn Cache>,
     config_url: &str,
     config: &(impl AuthenticationConfigProvider + Send + Sync),
 ) -> Result<OidcConfiguration, OidcError> {
     let config_cache_key = ConfigCacheKey::from_url(config_url);
 
     // Try cache first
-    if let Some(cached_config) = cache.get(config_cache_key.as_str()) {
+    if let Some(cached_config) = cache.get(config_cache_key.as_str()).await {
         return serde_json::from_str(&cached_config).map_err(|e| {
             OidcError::CacheError(format!("Failed to deserialize cached config: {e}"))
         });
@@ -108,11 +102,13 @@ pub(crate) async fn get_oidc_config(
 
     // Cache the result
     if let Ok(serialized) = serde_json::to_string(&config_doc) {
-        cache.set(
-            config_cache_key.as_str(),
-            serialized,
-            config.get_config_cache_ttl(),
-        );
+        cache
+            .set(
+                config_cache_key.as_str(),
+                serialized,
+                config.get_config_cache_ttl(),
+            )
+            .await;
     }
 
     Ok(config_doc)
@@ -137,7 +133,7 @@ pub(crate) async fn get_oidc_config(
 /// # Returns
 /// The validated and deserialized token claims
 pub(crate) async fn validate_and_cache_token<T>(
-    cache: &Arc<dyn JwksCache>,
+    cache: &Arc<dyn Cache>,
     token: &str,
     jwks_uri: &str,
     expected_issuer: Option<&str>,
@@ -151,7 +147,7 @@ where
         TokenCacheKey::from_token_with_context(token, expected_issuer, expected_audience);
 
     // Check token cache first
-    if let Some(cached_claims) = cache.get(token_cache_key.as_str()) {
+    if let Some(cached_claims) = cache.get(token_cache_key.as_str()).await {
         return serde_json::from_str(&cached_claims).map_err(|e| {
             OidcError::CacheError(format!("Failed to deserialize cached token: {e}"))
         });
@@ -165,14 +161,14 @@ where
 
     // Check if we have this specific JWK key cached
     let jwk_cache_key = JwkCacheKey::from_jwks_uri_and_kid(jwks_uri, &kid);
-    let jwk = match cache.get(jwk_cache_key.as_str()) {
+    let jwk = match cache.get(jwk_cache_key.as_str()).await {
         Some(cached_jwk) => serde_json::from_str(&cached_jwk)
             .map_err(|e| OidcError::CacheError(format!("Failed to deserialize cached JWK: {e}")))?,
         None => {
             // Cache miss. The kid comes from an unverified token, so anyone can force this
             // path. Download the JWKS at most once per cooldown and reject the token
             // otherwise.
-            if !try_claim_jwks_refresh(cache, jwks_uri, config.get_jwks_refresh_cooldown()) {
+            if !try_claim_jwks_refresh(cache, jwks_uri, config.get_jwks_refresh_cooldown()).await {
                 return Err(OidcError::InvalidToken("unknown signing key".to_string()));
             }
             fetch_and_cache_jwks(cache, jwks_uri, config, &kid).await?
@@ -187,7 +183,9 @@ where
     // Cache the validated token
     if let Ok(serialized) = serde_json::to_string(&validated_claims) {
         let token_ttl = token_cache_ttl(token, config);
-        cache.set(token_cache_key.as_str(), serialized, token_ttl);
+        cache
+            .set(token_cache_key.as_str(), serialized, token_ttl)
+            .await;
     }
 
     Ok(validated_claims)
@@ -345,7 +343,7 @@ mod tests {
         assert_eq!(ttl, Duration::ZERO);
     }
 
-    fn memory_cache() -> Arc<dyn JwksCache> {
+    fn memory_cache() -> Arc<dyn Cache> {
         Arc::new(crate::cache::InMemoryCache::new())
     }
 
@@ -357,40 +355,20 @@ mod tests {
         format!("{header}.e30.AAAA")
     }
 
-    #[test]
-    fn refresh_claim_is_granted_once_per_cooldown() {
+    #[tokio::test]
+    async fn refresh_claim_is_granted_once_per_cooldown() {
         let cache = memory_cache();
         let cooldown = Duration::from_secs(60);
-        assert!(try_claim_jwks_refresh(
-            &cache,
-            "https://a.example/jwks",
-            cooldown
-        ));
-        assert!(!try_claim_jwks_refresh(
-            &cache,
-            "https://a.example/jwks",
-            cooldown
-        ));
-        assert!(try_claim_jwks_refresh(
-            &cache,
-            "https://b.example/jwks",
-            cooldown
-        ));
+        assert!(try_claim_jwks_refresh(&cache, "https://a.example/jwks", cooldown).await);
+        assert!(!try_claim_jwks_refresh(&cache, "https://a.example/jwks", cooldown).await);
+        assert!(try_claim_jwks_refresh(&cache, "https://b.example/jwks", cooldown).await);
     }
 
-    #[test]
-    fn refresh_claim_is_granted_again_without_a_cooldown() {
+    #[tokio::test]
+    async fn refresh_claim_is_granted_again_without_a_cooldown() {
         let cache = memory_cache();
-        assert!(try_claim_jwks_refresh(
-            &cache,
-            "https://a.example/jwks",
-            Duration::ZERO
-        ));
-        assert!(try_claim_jwks_refresh(
-            &cache,
-            "https://a.example/jwks",
-            Duration::ZERO
-        ));
+        assert!(try_claim_jwks_refresh(&cache, "https://a.example/jwks", Duration::ZERO).await);
+        assert!(try_claim_jwks_refresh(&cache, "https://a.example/jwks", Duration::ZERO).await);
     }
 
     #[tokio::test]
@@ -400,11 +378,7 @@ mod tests {
         let cache = memory_cache();
         // jwks_uri is unreachable: a download attempt would fail with a JwksError (500).
         let jwks_uri = "https://unreachable.invalid/jwks";
-        assert!(try_claim_jwks_refresh(
-            &cache,
-            jwks_uri,
-            Duration::from_secs(60)
-        ));
+        assert!(try_claim_jwks_refresh(&cache, jwks_uri, Duration::from_secs(60)).await);
 
         let token = token_with_kid("never-published");
         let result = validate_and_cache_token::<serde_json::Value>(
