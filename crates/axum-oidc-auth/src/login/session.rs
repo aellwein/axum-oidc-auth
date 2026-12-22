@@ -30,6 +30,8 @@ pub(super) struct SessionTokens {
     pub access_token: String,
     pub access_expires_at: Option<u64>,
     pub has_refresh_token: bool,
+    /// Why the last refresh did not work, if it failed for a reason that may pass.
+    pub refresh_failure: Option<RefreshFailure>,
 }
 
 #[cfg(feature = "sessions")]
@@ -39,6 +41,7 @@ impl std::fmt::Debug for SessionTokens {
             .field("access_token", &"***")
             .field("access_expires_at", &self.access_expires_at)
             .field("has_refresh_token", &self.has_refresh_token)
+            .field("refresh_failure", &self.refresh_failure)
             .finish()
     }
 }
@@ -54,6 +57,33 @@ pub enum AccessTokenError {
     /// The access token has expired, and the session has no way to get a new one.
     #[error("the access token has expired")]
     Expired,
+    /// The access token has expired, and the layer could not get a new one just now. The reason
+    /// may pass, so the next requests try again. The session itself is still valid.
+    #[error("the access token has expired and could not be refreshed: {0}")]
+    RefreshFailed(RefreshFailure),
+}
+
+/// Why the layer could not refresh the access token of a session, for a reason that may pass.
+///
+/// A refusal of the provider (the refresh token was revoked, or has expired) is not here: it
+/// ends the session, so a handler does not see it.
+#[cfg(feature = "sessions")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum RefreshFailure {
+    /// The provider could not be reached.
+    #[error("the provider could not be reached")]
+    Network,
+    /// The provider did not answer in time.
+    #[error("the provider did not answer in time")]
+    Timeout,
+    /// The provider answered with an error, or with an answer that cannot be used. `status` is
+    /// the HTTP status of the answer of the token endpoint, if it got that far.
+    #[error("the provider could not refresh the token (status {status:?})")]
+    ProviderError {
+        /// The HTTP status of the answer, if there was one.
+        status: Option<u16>,
+    },
 }
 
 #[cfg(feature = "sessions")]
@@ -66,15 +96,20 @@ impl<T> Session<T> {
     /// has not expired yet, as far as the clock of this server can tell.
     ///
     /// # Errors
-    /// [`AccessTokenError::NotIssued`] if there is no access token, and
-    /// [`AccessTokenError::Expired`] if it has expired.
+    /// [`AccessTokenError::NotIssued`] if there is no access token,
+    /// [`AccessTokenError::Expired`] if it has expired and the session cannot get a new one, and
+    /// [`AccessTokenError::RefreshFailed`] if it has expired and the refresh failed for a reason
+    /// that may pass (the provider is down, for example). A handler can retry later, or tell the
+    /// user that the provider is not available.
     pub fn access_token(&self) -> Result<&str, AccessTokenError> {
         let tokens = self.tokens.as_ref().ok_or(AccessTokenError::NotIssued)?;
         if tokens
             .access_expires_at
             .is_some_and(|expires_at| expires_at <= super::flow::unix_now())
         {
-            return Err(AccessTokenError::Expired);
+            return Err(tokens
+                .refresh_failure
+                .map_or(AccessTokenError::Expired, AccessTokenError::RefreshFailed));
         }
         Ok(&tokens.access_token)
     }

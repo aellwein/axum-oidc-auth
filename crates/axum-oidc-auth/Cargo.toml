@@ -22,7 +22,7 @@ default = []
 # Browser login flow (authorization code with PKCE, session cookie, logout).
 login = ["dep:aws-lc-rs", "reqwest/form"]
 # Server-side sessions: a store for the sessions, kept tokens and their refresh. Implies `login`.
-sessions = ["login"]
+sessions = ["login", "dep:tokio", "dep:tracing"]
 
 [dependencies]
 aws-lc-rs = { workspace = true, optional = true }
@@ -35,12 +35,15 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
+# The lock that makes the requests of one process wait for one refresh.
+tokio = { workspace = true, optional = true, features = ["sync"] }
 tower.workspace = true
+tracing = { workspace = true, optional = true }
 
 [dev-dependencies]
 aws-lc-rs.workspace = true
 http-body-util.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["rt", "macros", "sync", "time"] }
 
 [[test]]
 name = "login_flow"
@@ -52,4 +55,8 @@ required-features = ["sessions"]
 
 [[test]]
 name = "login_sessions"
+required-features = ["sessions"]
+
+[[test]]
+name = "login_refresh"
 required-features = ["sessions"]

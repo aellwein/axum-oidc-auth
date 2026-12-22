@@ -59,6 +59,23 @@ pub struct IdpState {
     /// The `expires_in` the token endpoint sends, as it is sent (a number or a text).
     pub expires_in: Option<serde_json::Value>,
     pub at_hash: AtHash,
+    /// The refresh token the token endpoint accepts. A login sets it to the refresh token it
+    /// issued, and a rotation replaces it. Any other refresh token gets `invalid_grant`.
+    pub valid_refresh_token: Option<String>,
+    /// Issue a new refresh token with every refresh, and stop accepting the old one.
+    pub refresh_rotate: bool,
+    /// Send an ID token with the answer to a refresh.
+    pub refresh_id_token: bool,
+    /// The `sub` of the ID token of a refresh. `user-1` if not set.
+    pub refresh_sub: Option<String>,
+    /// How long the token endpoint takes to answer a refresh, in milliseconds.
+    pub refresh_delay_ms: u64,
+    /// The `expires_in` of the answer to a refresh, as it is sent. 3600 if not set.
+    pub refresh_expires_in: Option<serde_json::Value>,
+    /// The `refresh_expires_in` of the answer to a refresh, as Keycloak sends it.
+    pub refresh_token_lifetime: Option<serde_json::Value>,
+    /// How many refreshes the token endpoint has served.
+    pub refreshes: usize,
     /// Head and body of every request to the token endpoint.
     pub token_requests: Vec<String>,
     /// The path of every request the provider received.
@@ -194,6 +211,68 @@ impl Idp {
                                 .map(|(_, v)| v.as_str())
                                 .unwrap_or_default()
                         };
+                        if get("grant_type") == "refresh_token" {
+                            let delay = state.refresh_delay_ms;
+                            let presented = get("refresh_token").to_string();
+                            if delay > 0 {
+                                drop(state);
+                                thread::sleep(std::time::Duration::from_millis(delay));
+                                state = shared.lock().unwrap();
+                            }
+                            if state.valid_refresh_token.as_deref() != Some(presented.as_str()) {
+                                respond(
+                                    &mut stream,
+                                    "400 Bad Request",
+                                    r#"{"error":"invalid_grant"}"#,
+                                );
+                                continue;
+                            }
+                            state.refreshes += 1;
+                            let n = state.refreshes;
+                            let access_token = format!("access-refreshed-{n}");
+                            let mut body = serde_json::json!({
+                                "access_token": access_token,
+                                "token_type": "Bearer",
+                                "expires_in": state
+                                    .refresh_expires_in
+                                    .clone()
+                                    .unwrap_or_else(|| 3600.into()),
+                            });
+                            if state.refresh_rotate {
+                                let rotated = format!("refresh-{n}");
+                                state.valid_refresh_token = Some(rotated.clone());
+                                body["refresh_token"] = rotated.into();
+                            }
+                            if let Some(lifetime) = &state.refresh_token_lifetime {
+                                body["refresh_expires_in"] = lifetime.clone();
+                            }
+                            if state.refresh_id_token {
+                                let mut claims = serde_json::json!({
+                                    "iss": base,
+                                    "sub": state.refresh_sub.clone().unwrap_or_else(|| "user-1".to_string()),
+                                    "aud": state.audience.clone().unwrap_or_else(|| CLIENT_ID.to_string()),
+                                    "email": "renewed@example.com",
+                                    "iat": now(),
+                                    "exp": now() + 300,
+                                });
+                                let hash = |token: &str| {
+                                    url_encode_b64(&Sha256::digest(token.as_bytes())[..16])
+                                };
+                                match state.at_hash {
+                                    AtHash::Absent => {}
+                                    AtHash::Correct => {
+                                        claims["at_hash"] = hash(&access_token).into()
+                                    }
+                                    AtHash::Wrong => {
+                                        claims["at_hash"] = hash("another-token").into()
+                                    }
+                                }
+                                body["id_token"] = sign_es256(&signer.0, &claims).into();
+                            }
+                            let body = body.to_string();
+                            respond(&mut stream, "200 OK", &body);
+                            continue;
+                        }
                         let verifier_matches =
                             url_encode_b64(&Sha256::digest(get("code_verifier")))
                                 == state.challenge;
@@ -241,8 +320,9 @@ impl Idp {
                         if !state.omit_access_token {
                             body["access_token"] = access_token.into();
                         }
-                        if let Some(refresh_token) = &state.refresh_token {
+                        if let Some(refresh_token) = state.refresh_token.clone() {
                             body["refresh_token"] = refresh_token.clone().into();
+                            state.valid_refresh_token = Some(refresh_token);
                         }
                         if let Some(expires_in) = &state.expires_in {
                             body["expires_in"] = expires_in.clone();

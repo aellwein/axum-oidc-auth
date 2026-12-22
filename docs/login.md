@@ -86,9 +86,45 @@ Without `with_session_store` nothing changes: the stateless cookie is used.
   default), whichever comes first.
 - The access token is available to handlers with `Session::access_token()`, which returns an
   error once it has expired. It is checked against the `at_hash` claim of the ID token when the
-  claim is there. The refresh token is kept, but not used yet.
+  claim is there. The refresh token is kept, and the layer uses it (see below). Handlers never
+  get it.
 - A cookie of the stateless kind is ignored once a store is set, so switching logs everybody
   out once.
+
+### Refreshing the access token
+
+If the provider issued a refresh token, the layer refreshes the access token on the first request
+that comes in within `with_refresh_leeway` (30 seconds by default) of its expiry, before the
+handler runs. A session whose access token has no known expiry is not refreshed.
+
+An application asks for a refresh token like this:
+
+| Provider                      | How to get a refresh token                                              |
+|-------------------------------|-------------------------------------------------------------------------|
+| Keycloak, Authentik, Entra ID | add the scope `offline_access` with `with_scopes`                       |
+| Auth0, Okta                   | add the scope `offline_access`, and allow offline access for the API    |
+| Google                        | needs `access_type=offline` in the authorization request, not supported |
+
+- **Rotation.** A new refresh token from the provider replaces the old one. Without one, the old
+  one stays in use.
+- **ID token.** An ID token in the answer is optional. If there is one, it is validated like the
+  one of the login, it must be for the same subject and, if it has an `at_hash`, for the new
+  access token. Then the claims of the session are replaced. Without one the claims stay.
+- **The end of the session.** A refresh never extends the session past its absolute limit. If the
+  provider says how long the refresh token lives (`refresh_expires_in`, as Keycloak does), the
+  session ends then, if that is earlier. A value of 0 means an offline token without an end.
+- **One refresh at a time.** The requests of one process that come in together wait for one
+  refresh. Instances that share a store are kept apart by the version check of the store: the
+  first write wins, and the others use what it wrote.
+- **A refused refresh token** (`invalid_grant`, or any error code that does not blame the client or
+  the provider, since Keycloak and Rauthy answer with others) ends the session, and the user logs
+  in again. So does an ID token that is not acceptable.
+- **A failure that may pass** (the provider cannot be reached, a time-out, a `5xx`, `server_error`)
+  keeps the session. The request is served, and `Session::access_token()` returns
+  `AccessTokenError::RefreshFailed` once the token has expired, so a handler can tell a provider
+  outage from a token that was never issued. The identity is still good until the session ends.
+  The next try waits 5 seconds. The failure is logged at warn level with the `tracing` crate,
+  without any token.
 
 `InMemorySessionStore` is for a single instance. It forgets everything on a restart, and
 instances do not share it. For several instances, implement `SessionStore` on a shared database.
