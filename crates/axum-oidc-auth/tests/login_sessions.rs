@@ -227,14 +227,19 @@ async fn a_login_with_a_store_puts_only_an_identifier_in_the_cookie() {
     let stored = store.load(&key_of(&cookie)).await.unwrap().expect("stored");
     assert_eq!(stored.version, 1);
     let data = String::from_utf8_lossy(&stored.data).to_string();
-    for secret in [
+    let readable = [
         "user@example.com",
         "user-1",
         "access",
         "refresh-secret-value",
-    ] {
-        assert!(!data.contains(secret), "{secret} is readable in the store");
-    }
+    ]
+    .iter()
+    .filter(|value| data.contains(**value))
+    .count();
+    assert_eq!(
+        readable, 0,
+        "values of the session are readable in the store"
+    );
     assert!(
         store.load(id).await.unwrap().is_none(),
         "the identifier is not the key"
