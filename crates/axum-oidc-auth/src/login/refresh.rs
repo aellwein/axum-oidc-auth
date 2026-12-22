@@ -33,6 +33,7 @@ use super::{
     store::{ReplaceOutcome, SessionStore, StoredSession},
     stored::{self, SessionRecord, Tokens},
     token_endpoint::TokenEndpointError,
+    userinfo::{self, UserinfoError},
 };
 
 /// How long the layer waits after a failed refresh before it asks the provider again.
@@ -355,6 +356,29 @@ where
         }
         if config.store_id_token_hint {
             id_token_hint = Some(id_token);
+        }
+    }
+
+    if config.userinfo
+        && let (Some(endpoint), Some(subject)) =
+            (doc.userinfo_endpoint.as_deref(), record.subject.as_deref())
+    {
+        match userinfo::fetch(endpoint, &access_token, subject).await {
+            Ok(info) => {
+                let mut merged = claims.clone();
+                userinfo::merge(&mut merged, info);
+                // Claims that do not have the shape of the application are not used.
+                if let Ok(value) =
+                    serde_json::from_value::<T>(merged).and_then(|c| serde_json::to_value(c))
+                {
+                    claims = value;
+                }
+            }
+            Err(UserinfoError::Refused(reason)) => return Err(GrantError::Refused(reason)),
+            // The tokens are new, and the claims are the ones from before.
+            Err(UserinfoError::Failed(reason)) => {
+                tracing::warn!(%reason, "the claims of a session could not be renewed");
+            }
         }
     }
 

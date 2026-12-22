@@ -890,3 +890,184 @@ async fn a_store_that_cannot_write_the_refresh_still_serves_the_request() {
         "token:access-refreshed-1"
     );
 }
+
+// ---- the userinfo endpoint -----------------------------------------------------------------
+
+fn userinfo_config(idp: &Idp, store: &Arc<InMemorySessionStore>) -> LoginConfig {
+    store_config(idp, store).with_userinfo(true)
+}
+
+fn userinfos(idp: &Idp) -> Vec<String> {
+    idp.state.lock().unwrap().userinfos.clone()
+}
+
+#[tokio::test]
+async fn the_login_completes_the_claims_from_the_userinfo_endpoint() {
+    let idp = idp_with_refresh(3600);
+    let store = Arc::new(InMemorySessionStore::new());
+    let mut svc = service(userinfo_config(&idp, &store));
+    let cookie = session_cookie(&mut svc, &idp).await;
+
+    assert_eq!(
+        text(get(&mut svc, "/email", &[&cookie]).await).await,
+        r#"email:Some("info@example.com")"#
+    );
+    let requests = userinfos(&idp);
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0].starts_with("GET /userinfo "));
+    assert!(
+        requests[0]
+            .to_lowercase()
+            .contains("authorization: bearer access\r\n")
+    );
+}
+
+#[tokio::test]
+async fn the_userinfo_endpoint_is_not_asked_unless_it_is_switched_on() {
+    let idp = idp_with_refresh(3600);
+    let store = Arc::new(InMemorySessionStore::new());
+    let mut svc = service(store_config(&idp, &store));
+    let cookie = session_cookie(&mut svc, &idp).await;
+
+    assert!(userinfos(&idp).is_empty());
+    assert_eq!(
+        text(get(&mut svc, "/email", &[&cookie]).await).await,
+        r#"email:Some("user@example.com")"#
+    );
+}
+
+#[tokio::test]
+async fn a_session_in_a_cookie_gets_the_userinfo_claims_too() {
+    let idp = Idp::start();
+    let mut svc = service(config_for(&idp).with_userinfo(true));
+    let cookie = session_cookie(&mut svc, &idp).await;
+
+    assert_eq!(
+        text(get(&mut svc, "/email", &[&cookie]).await).await,
+        r#"email:Some("info@example.com")"#
+    );
+}
+
+#[tokio::test]
+async fn nothing_is_asked_when_the_provider_issued_no_access_token() {
+    let idp = Idp::start();
+    idp.state.lock().unwrap().omit_access_token = true;
+    let mut svc = service(config_for(&idp).with_userinfo(true));
+    let cookie = session_cookie(&mut svc, &idp).await;
+
+    assert!(userinfos(&idp).is_empty());
+    assert_eq!(
+        text(get(&mut svc, "/email", &[&cookie]).await).await,
+        r#"email:Some("user@example.com")"#
+    );
+}
+
+#[tokio::test]
+async fn a_login_is_refused_when_the_userinfo_endpoint_fails() {
+    let idp = Idp::start();
+    idp.state.lock().unwrap().userinfo_response = Some((
+        "503 Service Unavailable".to_string(),
+        r#"{"error":"temporarily_unavailable"}"#.to_string(),
+    ));
+    let mut svc = service(config_for(&idp).with_userinfo(true));
+
+    let response = log_in(&mut svc, &idp).await;
+
+    assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+    assert!(cookie_pair(&response, "oidc-session").is_none());
+}
+
+#[tokio::test]
+async fn a_login_is_refused_when_the_userinfo_answer_is_for_another_subject() {
+    let idp = Idp::start();
+    idp.state.lock().unwrap().userinfo_response = Some((
+        "200 OK".to_string(),
+        r#"{"sub":"someone-else","email":"evil@example.com"}"#.to_string(),
+    ));
+    let mut svc = service(config_for(&idp).with_userinfo(true));
+
+    let response = log_in(&mut svc, &idp).await;
+
+    assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+    assert!(cookie_pair(&response, "oidc-session").is_none());
+}
+
+#[tokio::test]
+async fn a_userinfo_answer_without_a_subject_or_that_is_no_object_is_refused() {
+    for answer in [
+        r#"{"email":"a@example.com"}"#,
+        r#"["user-1"]"#,
+        "eyJhbGciOi.signed.jwt",
+    ] {
+        let idp = Idp::start();
+        idp.state.lock().unwrap().userinfo_response =
+            Some(("200 OK".to_string(), answer.to_string()));
+        let mut svc = service(config_for(&idp).with_userinfo(true));
+
+        let response = log_in(&mut svc, &idp).await;
+
+        assert_eq!(response.status(), StatusCode::BAD_GATEWAY, "{answer}");
+    }
+}
+
+#[tokio::test]
+async fn the_refresh_renews_the_claims_from_the_userinfo_endpoint() {
+    let idp = idp_with_refresh(20);
+    let store = Arc::new(InMemorySessionStore::new());
+    let mut svc = service(userinfo_config(&idp, &store));
+    let cookie = session_cookie(&mut svc, &idp).await;
+    idp.state.lock().unwrap().userinfo_response = Some((
+        "200 OK".to_string(),
+        r#"{"sub":"user-1","email":"later@example.com"}"#.to_string(),
+    ));
+
+    get(&mut svc, "/token", &[&cookie]).await;
+
+    assert_eq!(refreshes(&idp), 1);
+    let requests = userinfos(&idp);
+    assert_eq!(requests.len(), 2);
+    assert!(
+        requests[1]
+            .to_lowercase()
+            .contains("authorization: bearer access-refreshed-1\r\n")
+    );
+    assert_eq!(
+        text(get(&mut svc, "/email", &[&cookie]).await).await,
+        r#"email:Some("later@example.com")"#
+    );
+}
+
+#[tokio::test]
+async fn a_refresh_keeps_the_claims_when_the_userinfo_endpoint_fails() {
+    let idp = idp_with_refresh(20);
+    let store = Arc::new(InMemorySessionStore::new());
+    let mut svc = service(userinfo_config(&idp, &store));
+    let cookie = session_cookie(&mut svc, &idp).await;
+    idp.state.lock().unwrap().userinfo_response =
+        Some(("500 Internal Server Error".to_string(), String::new()));
+
+    let token = text(get(&mut svc, "/token", &[&cookie]).await).await;
+
+    assert_eq!(token, "token:access-refreshed-1");
+    assert_eq!(
+        text(get(&mut svc, "/email", &[&cookie]).await).await,
+        r#"email:Some("info@example.com")"#
+    );
+}
+
+#[tokio::test]
+async fn a_userinfo_answer_for_another_subject_ends_the_session_at_a_refresh() {
+    let idp = idp_with_refresh(20);
+    let store = Arc::new(InMemorySessionStore::new());
+    let mut svc = service(userinfo_config(&idp, &store));
+    let cookie = session_cookie(&mut svc, &idp).await;
+    idp.state.lock().unwrap().userinfo_response = Some((
+        "200 OK".to_string(),
+        r#"{"sub":"someone-else","email":"evil@example.com"}"#.to_string(),
+    ));
+
+    let response = get(&mut svc, "/me", &[&cookie]).await;
+
+    assert!(is_redirect_to_login(&response));
+    assert!(store.load(&key_of(&cookie)).await.unwrap().is_none());
+}
