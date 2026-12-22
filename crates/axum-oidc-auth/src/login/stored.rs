@@ -179,18 +179,43 @@ fn session_id<'a>(config: &LoginConfig, headers: &'a HeaderMap) -> Option<&'a st
         .filter(|id| !id.is_empty() && id.len() <= MAX_SESSION_ID_LEN)
 }
 
-/// Creates a session and returns its identifier, which goes into the cookie.
+/// The purpose of the index value of a subject.
+const SUBJECT_INDEX: &str = "bcl-sub";
+
+/// The purpose of the index value of a `sid`.
+const SID_INDEX: &str = "bcl-sid";
+
+/// The value under which the store finds the sessions of this subject.
+pub(super) fn subject_index(config: &LoginConfig, subject: &str) -> String {
+    config.key.index_value(SUBJECT_INDEX, subject)
+}
+
+/// The value under which the store finds the session with this `sid`.
+pub(super) fn sid_index(config: &LoginConfig, sid: &str) -> String {
+    config.key.index_value(SID_INDEX, sid)
+}
+
+/// Creates a session and returns its identifier, which goes into the cookie. `sid` is the
+/// session ID of the ID token, if it has one, by which a back-channel logout finds the session.
 pub(super) async fn create(
     config: &LoginConfig,
     store: &dyn SessionStore,
     record: &SessionRecord,
+    sid: Option<&str>,
 ) -> Result<String, String> {
     let id = random_token(SESSION_ID_BYTES)?;
     let key = store_key(&id);
     let data = seal_record(config, &key, record)?;
     let ttl = Duration::from_secs(record.ends_at.saturating_sub(unix_now()));
+    let session = NewSession::new(data, ttl).with_index(
+        record
+            .subject
+            .as_deref()
+            .map(|subject| subject_index(config, subject)),
+        sid.map(|sid| sid_index(config, sid)),
+    );
     store
-        .create(&key, NewSession::new(data, ttl))
+        .create(&key, session)
         .await
         .map_err(|e| format!("the session could not be stored: {e}"))?;
     Ok(id)

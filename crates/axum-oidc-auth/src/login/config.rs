@@ -75,6 +75,8 @@ pub struct LoginConfig {
     pub(super) login_timeout: Duration,
     pub(super) login_path: String,
     pub(super) logout_path: String,
+    #[cfg(feature = "sessions")]
+    pub(super) backchannel_logout_path: String,
     pub(super) post_logout_redirect: String,
     pub(super) client_auth: ClientAuth,
     pub(super) secure_cookies: bool,
@@ -186,6 +188,8 @@ impl LoginConfig {
             login_timeout: Duration::from_secs(10 * 60),
             login_path: "/auth".to_string(),
             logout_path: "/auth/logout".to_string(),
+            #[cfg(feature = "sessions")]
+            backchannel_logout_path: "/auth/backchannel-logout".to_string(),
             post_logout_redirect: "/".to_string(),
             client_auth: ClientAuth::default(),
             require_login: false,
@@ -367,6 +371,23 @@ impl LoginConfig {
     #[must_use]
     pub fn with_logout_path(mut self, path: impl Into<String>) -> Self {
         self.logout_path = path.into();
+        self
+    }
+
+    /// Sets the path where the provider sends the logout tokens of a back-channel logout (feature
+    /// `sessions`). Defaults to `/auth/backchannel-logout`.
+    ///
+    /// The endpoint is served only with a session store (`with_session_store`), because a
+    /// session in a cookie cannot be ended from the server. Register the full URL of the path as
+    /// the back-channel logout URI of the client at the provider. Without that registration the
+    /// provider sends nothing, and the endpoint stays unused.
+    ///
+    /// The endpoint takes the `POST` of the provider, without a cookie. The logout token is a
+    /// JWT that the provider signed, which is the only thing that lets it end a session.
+    #[cfg(feature = "sessions")]
+    #[must_use]
+    pub fn with_backchannel_logout_path(mut self, path: impl Into<String>) -> Self {
+        self.backchannel_logout_path = path.into();
         self
     }
 

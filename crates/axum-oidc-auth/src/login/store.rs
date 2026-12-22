@@ -40,13 +40,37 @@ pub struct NewSession {
     pub data: Vec<u8>,
     /// How long the session lives, counted from now.
     pub ttl: Duration,
+    /// The index value of the subject of the session, if it has one. See
+    /// [`with_index`](Self::with_index).
+    pub subject_key: Option<String>,
+    /// The index value of the `sid` of the session at the provider, if it has one. See
+    /// [`with_index`](Self::with_index).
+    pub sid_key: Option<String>,
 }
 
 impl NewSession {
     /// Creates a new session with its data and its lifetime.
     #[must_use]
     pub fn new(data: Vec<u8>, ttl: Duration) -> Self {
-        Self { data, ttl }
+        Self {
+            data,
+            ttl,
+            subject_key: None,
+            sid_key: None,
+        }
+    }
+
+    /// Sets the index values of the session, by which a store finds it for
+    /// [`delete_by_subject`](SessionStore::delete_by_subject) and
+    /// [`delete_by_sid`](SessionStore::delete_by_sid).
+    ///
+    /// Both are opaque strings. They are not the `sub` and the `sid` themselves, but values
+    /// derived from them, so the store does not learn who the user is.
+    #[must_use]
+    pub fn with_index(mut self, subject_key: Option<String>, sid_key: Option<String>) -> Self {
+        self.subject_key = subject_key;
+        self.sid_key = sid_key;
+        self
     }
 }
 
@@ -109,6 +133,11 @@ pub enum ReplaceOutcome {
 ///   [`load`](Self::load), and it does not stop a [`create`](Self::create) under its key.
 /// * The keys are opaque strings that the layer derives from the session identifier. The data is
 ///   opaque bytes.
+/// * The index values of a session ([`NewSession::with_index`]) are fixed when it is created. A
+///   store keeps them with the session, and finds the sessions by them in
+///   [`delete_by_subject`](Self::delete_by_subject) and
+///   [`delete_by_sid`](Self::delete_by_sid). A shared store needs an index for this, for example a
+///   set per value.
 pub trait SessionStore: Send + Sync + 'static {
     /// Stores a new session under `key`, with version 1.
     ///
@@ -138,6 +167,20 @@ pub trait SessionStore: Send + Sync + 'static {
     ///
     /// Returns `false`, and changes nothing, if the session is gone or has expired.
     fn extend(&self, key: &str, ttl: Duration) -> StoreFuture<'_, bool>;
+
+    /// Deletes every live session that was created with this `subject_key`, and returns how many
+    /// there were. This is how a back-channel logout ends all the sessions of a user.
+    ///
+    /// A key that no session has is not an error, and the answer is 0. Expired sessions do not
+    /// count.
+    fn delete_by_subject(&self, subject_key: &str) -> StoreFuture<'_, usize>;
+
+    /// Deletes every live session that was created with this `sid_key`, and returns how many
+    /// there were. This is how a back-channel logout ends one session of a user at the provider.
+    ///
+    /// A key that no session has is not an error, and the answer is 0. Expired sessions do not
+    /// count.
+    fn delete_by_sid(&self, sid_key: &str) -> StoreFuture<'_, usize>;
 }
 
 /// The default number of sessions that [`InMemorySessionStore`] holds.
@@ -150,6 +193,8 @@ struct Entry {
     data: Vec<u8>,
     version: u64,
     expires_at: Instant,
+    subject_key: Option<String>,
+    sid_key: Option<String>,
 }
 
 impl Entry {
@@ -168,6 +213,23 @@ impl Storage {
     fn sweep(&mut self, now: Instant) {
         self.sessions.retain(|_, entry| entry.is_live(now));
         self.inserts_since_sweep = 0;
+    }
+
+    /// Removes the live entries for which `matches` is true, and the expired ones with them.
+    /// Returns how many live entries went.
+    fn delete_where(&mut self, now: Instant, matches: impl Fn(&Entry) -> bool) -> usize {
+        let mut deleted = 0_usize;
+        self.sessions.retain(|_, entry| {
+            if !entry.is_live(now) {
+                return false;
+            }
+            if matches(entry) {
+                deleted = deleted.saturating_add(1);
+                return false;
+            }
+            true
+        });
+        deleted
     }
 
     /// The live entry for `key`. An expired entry is dropped on the way.
@@ -276,6 +338,8 @@ impl SessionStore for InMemorySessionStore {
                     data: session.data,
                     version: 1,
                     expires_at: crate::clock::deadline(now, session.ttl),
+                    subject_key: session.subject_key,
+                    sid_key: session.sid_key,
                 },
             );
             storage.inserts_since_sweep = storage.inserts_since_sweep.saturating_add(1);
@@ -336,6 +400,24 @@ impl SessionStore for InMemorySessionStore {
             Ok(self.lock().live(&key, now).is_some_and(|entry| {
                 entry.expires_at = crate::clock::deadline(now, ttl);
                 true
+            }))
+        })
+    }
+
+    fn delete_by_subject(&self, subject_key: &str) -> StoreFuture<'_, usize> {
+        let subject_key = subject_key.to_owned();
+        Box::pin(async move {
+            Ok(self.lock().delete_where(Instant::now(), |entry| {
+                entry.subject_key.as_deref() == Some(subject_key.as_str())
+            }))
+        })
+    }
+
+    fn delete_by_sid(&self, sid_key: &str) -> StoreFuture<'_, usize> {
+        let sid_key = sid_key.to_owned();
+        Box::pin(async move {
+            Ok(self.lock().delete_where(Instant::now(), |entry| {
+                entry.sid_key.as_deref() == Some(sid_key.as_str())
             }))
         })
     }

@@ -82,6 +82,10 @@ pub struct IdpState {
     pub revoke_delay_ms: u64,
     /// Head and body of every request to the revocation endpoint.
     pub revocations: Vec<String>,
+    /// The `sid` claim of the ID token of a login, if any.
+    pub sid: Option<String>,
+    /// The `sub` of the ID token of a login. `user-1` if not set.
+    pub sub: Option<String>,
     /// Status line and body that the userinfo endpoint sends. A `200 OK` with the claims of
     /// `user-1` if not set.
     pub userinfo_response: Option<(String, String)>,
@@ -337,13 +341,16 @@ impl Idp {
                             |token: &str| url_encode_b64(&Sha256::digest(token.as_bytes())[..16]);
                         let mut claims = serde_json::json!({
                             "iss": base,
-                            "sub": "user-1",
+                            "sub": state.sub.clone().unwrap_or_else(|| "user-1".to_string()),
                             "aud": state.audience.clone().unwrap_or_else(|| CLIENT_ID.to_string()),
                             "email": "user@example.com",
                             "nonce": state.nonce_override.clone().unwrap_or_else(|| state.nonce.clone()),
                             "iat": now(),
                             "exp": now() + 300,
                         });
+                        if let Some(sid) = state.sid.clone() {
+                            claims["sid"] = sid.into();
+                        }
                         match state.at_hash {
                             AtHash::Absent => {}
                             AtHash::Correct => claims["at_hash"] = at_hash_of(&access_token).into(),

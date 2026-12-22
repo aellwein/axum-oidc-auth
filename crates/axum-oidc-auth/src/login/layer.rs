@@ -63,6 +63,8 @@ impl<T> OidcLoginLayer<T> {
                 cache,
                 #[cfg(feature = "sessions")]
                 refresher: super::refresh::Refresher::default(),
+                #[cfg(feature = "sessions")]
+                logout_tokens: super::backchannel::SeenTokens::default(),
             }),
             _claims: PhantomData,
         }
@@ -139,6 +141,12 @@ where
                 } else {
                     method_not_allowed()
                 });
+            }
+            #[cfg(feature = "sessions")]
+            if path == config.backchannel_logout_path
+                && let Some(store) = config.session_store.as_deref()
+            {
+                return Ok(super::backchannel::handle(&shared, store, req).await);
             }
             if path == config.logout_path {
                 return Ok(if matches!(*req.method(), Method::GET | Method::POST) {

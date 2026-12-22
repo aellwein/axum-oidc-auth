@@ -18,12 +18,15 @@ All notable changes to axum-oidc-auth are listed here, newest first. The format 
 
 - `LoginConfig::with_userinfo` completes the claims of a session from the userinfo endpoint, at the login and, with a session store, at every refresh. The answer must be for the subject of the ID token, and it cannot replace the claims that describe the token. A login is refused if the endpoint fails, and a refresh keeps the claims it has.
 
+- Back-channel logout (`OpenID Connect Back-Channel Logout 1.0`) for sessions in a store. The layer serves `POST /auth/backchannel-logout` (`LoginConfig::with_backchannel_logout_path`), checks the logout token of the provider (signature, issuer, audience, `exp`, the logout event, `jti`, an `iat` of at most 5 minutes, `sub` or `sid`, no `nonce`), and ends the sessions of the `sid`, or of the `sub` if there is no `sid`. A token that was handled does nothing a second time. The store finds the sessions by HMAC index values (`NewSession::with_index`), so it never sees the `sub` or the `sid`.
+
 ### Fixed
 
 - A lifetime that does not fit, such as `Duration::MAX` for a cache entry or a session of the store, no longer panics. It is cut to about 30 years. Sums of timestamps and sizes in the crate saturate instead of overflowing.
 
 ### Changed
 
+- **Breaking:** the `SessionStore` trait has the new required methods `delete_by_subject` and `delete_by_sid`, and `NewSession` has the new fields `subject_key` and `sid_key` (set with `NewSession::with_index`). A store of your own has to keep the two values with each session and find the sessions by them. A store has to copy them if it builds its own `NewSession` from the one it gets.
 - The workspace denies `clippy::unwrap_used`, `expect_used`, `panic`, `unreachable`, `todo`, `unimplemented`, `indexing_slicing` and `arithmetic_side_effects` for the library code, so a change cannot bring in a panic unnoticed. Tests are exempt.
 - **Breaking:** `OidcConfiguration` has the new optional fields `revocation_endpoint` and `userinfo_endpoint`. Code that builds the struct with a literal has to set them (`None` is fine).
 - `LoginConfig::with_session_max_age` is the absolute lifetime of a stored session, and defaults to 6 hours with a store. Without a store it stays at 30 minutes.

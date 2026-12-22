@@ -314,6 +314,12 @@ impl SessionStore for Hooked {
     fn extend(&self, key: &str, ttl: Duration) -> StoreFuture<'_, bool> {
         self.inner.extend(key, ttl)
     }
+    fn delete_by_subject(&self, subject_key: &str) -> StoreFuture<'_, usize> {
+        self.inner.delete_by_subject(subject_key)
+    }
+    fn delete_by_sid(&self, sid_key: &str) -> StoreFuture<'_, usize> {
+        self.inner.delete_by_sid(sid_key)
+    }
 }
 
 // ---- the refresh ---------------------------------------------------------------------------

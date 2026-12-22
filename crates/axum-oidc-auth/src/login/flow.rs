@@ -57,6 +57,8 @@ pub(super) struct Shared {
     pub cache: Arc<dyn JwksCache>,
     #[cfg(feature = "sessions")]
     pub refresher: super::refresh::Refresher,
+    #[cfg(feature = "sessions")]
+    pub logout_tokens: super::backchannel::SeenTokens,
 }
 
 /// The current time in seconds since the Unix epoch, or 0 if the clock is before it.
@@ -657,6 +659,12 @@ where
         .get("sub")
         .and_then(serde_json::Value::as_str)
         .map(str::to_string);
+    #[cfg(feature = "sessions")]
+    let sid = claims
+        .get("sid")
+        .and_then(serde_json::Value::as_str)
+        .filter(|sid| !sid.is_empty() && sid.len() <= super::backchannel::MAX_SID_LEN)
+        .map(str::to_string);
     let claims: T = match serde_json::from_value(claims) {
         Ok(claims) => claims,
         Err(e) => {
@@ -670,6 +678,7 @@ where
     #[cfg(feature = "sessions")]
     if let Some(store) = config.session_store.as_deref() {
         let issued = IssuedTokens {
+            sid,
             access_token,
             refresh_token,
             expires_in,
@@ -723,9 +732,11 @@ where
     )
 }
 
-/// What the token endpoint issued besides the ID token.
+/// What the login got besides the ID token: what the token endpoint issued, and the `sid` of the
+/// ID token, by which a back-channel logout finds the session.
 #[cfg(feature = "sessions")]
 struct IssuedTokens {
+    sid: Option<String>,
     access_token: Option<String>,
     refresh_token: Option<String>,
     expires_in: Option<u64>,
@@ -762,7 +773,7 @@ async fn start_stored_session(
         now.saturating_add(config.max_age().as_secs()),
         tokens,
     );
-    stored::create(config, store, &record).await
+    stored::create(config, store, &record, issued.sid.as_deref()).await
 }
 
 // ---- logout --------------------------------------------------------------------------

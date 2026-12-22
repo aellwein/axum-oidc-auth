@@ -28,6 +28,8 @@
 //!   a refresh token. The claims are renewed only if the provider sends an ID token with the
 //!   refresh. After the session ends, the user logs in again, which is silent as long as the
 //!   provider session lasts.
+//! * With a session store, the provider can end sessions itself with a back-channel logout, see
+//!   `LoginConfig::with_backchannel_logout_path`.
 //! * Logging out ends the session of this application and, if the provider announces an
 //!   end session endpoint, the session at the provider. With a session store it also revokes
 //!   the tokens of the session at the provider, if that announces a revocation endpoint.
@@ -64,6 +66,8 @@
 //!
 //! [`OidcAuthenticationLayer`]: crate::OidcAuthenticationLayer
 
+#[cfg(feature = "sessions")]
+mod backchannel;
 mod config;
 mod cookie;
 mod crypto;
