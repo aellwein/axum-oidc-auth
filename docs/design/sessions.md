@@ -576,11 +576,14 @@ for production use.
 
 ### Release
 
-The release workflow has to publish more than one crate: the tag is checked against the version
-of every crate and its changelog, the checks run for the whole workspace, the crates are published
-in the order of their dependencies (`axum-oidc-auth` first), and each crate is signed and gets its
-own provenance. The first release with the new crate is the first test of that. It is a separate
-change.
+The release workflow publishes more than one crate: the tag is checked against the version of
+every crate and its changelog, the checks run for the whole workspace (the Redis store against a
+Valkey), the crates are published in the order of their dependencies (`axum-oidc-auth` first), and
+each crate is signed with GPG and Sigstore. The list of crates is one variable at the top of the
+workflow, and the workflow fails if it is not the list of the workspace, so a new crate cannot be
+forgotten. There is one SLSA provenance file for all crates, with one subject for each crate,
+instead of a file for each crate: it attests the same, and the release has one file less to
+verify. The first release with the new crate is the first test of the workflow.
 
 ## Later (TODO)
 

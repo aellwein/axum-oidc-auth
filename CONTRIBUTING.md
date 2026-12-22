@@ -48,14 +48,14 @@ Doctests are not part of the report. New code should come with tests that cover 
 
 Releases are made by the maintainers. A release is a version tag, and the [release workflow](.github/workflows/release.yml) does the rest.
 
-1. Open a pull request that sets `version` in `crates/axum-oidc-auth/Cargo.toml` and adds the entry `## <version> - <date>` to [CHANGELOG.md](crates/axum-oidc-auth/CHANGELOG.md), with the date of the release. Merge it.
+1. Open a pull request that sets `version` in the `Cargo.toml` of every crate in `crates/` (all crates have the same version, and `axum-oidc-auth` is pinned to it in the `[workspace.dependencies]` of the root `Cargo.toml`) and adds the entry `## <version> - <date>` to the `CHANGELOG.md` of every crate, with the date of the release. Merge it.
 2. Create a signed, annotated tag on the merge commit on `main`, named exactly like the version, for example `git tag -s 0.1.0 -m "0.1.0"`, and push it.
-3. The workflow refuses the release unless the tag is SemVer, matches the version in `crates/axum-oidc-auth/Cargo.toml` and the changelog, is on `main`, and has a signature that GitHub verifies. Then it runs the checks, signs the crate, publishes it to crates.io and creates a **draft** GitHub release. The draft has the crate, its GPG and Sigstore signatures, the SLSA provenance and the notes from the changelog.
+3. The workflow refuses the release unless the tag is SemVer, matches the version and the changelog of every crate, is on `main`, and has a signature that GitHub verifies. It also refuses it if the list `CRATES` at the top of `release.yml` is not the list of the crates in the workspace, so add a new crate there, after the crates it depends on. Then it runs the checks (the Redis store against a Valkey), signs the crates, publishes them to crates.io in the order of the list and creates a **draft** GitHub release. The draft has the crates, their GPG and Sigstore signatures, the SLSA provenance (one subject for each crate) and the notes from the changelogs, one part for each crate.
 4. Check the draft and publish it.
 
-The workflow needs the repository secrets `CARGO_REGISTRY_TOKEN` (a crates.io token that may publish this crate), `GPG_PRIVATE_KEY` and `GPG_PASSPHRASE`. The token is only read by the job in the `crates-io` environment, where a manual approval can be required.
+The workflow needs the repository secrets `CARGO_REGISTRY_TOKEN` (a crates.io token that may publish these crates, and for a crate that is new, the token must be allowed to create it), `GPG_PRIVATE_KEY` and `GPG_PASSPHRASE`. The token is only read by the job in the `crates-io` environment, where a manual approval can be required.
 
-A version on crates.io cannot be deleted, only yanked, so check the pull request of step 1 carefully. If a job after the publication fails, run the workflow again: publishing is skipped when the version is already on crates.io.
+A version on crates.io cannot be deleted, only yanked, so check the pull request of step 1 carefully. If a job after the publication fails, or the publication stops after the first crate, run the workflow again: publishing skips every crate whose version is already on crates.io.
 
 ## Licensing
 
