@@ -22,6 +22,18 @@ const DEFAULT_STORED_SESSION_MAX_AGE: Duration = Duration::from_secs(6 * 60 * 60
 #[cfg(feature = "sessions")]
 const DEFAULT_SESSION_IDLE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
+/// The parameters of the authorization request that the flow sets itself.
+const RESERVED_AUTHORIZATION_PARAMS: [&str; 8] = [
+    "response_type",
+    "client_id",
+    "redirect_uri",
+    "scope",
+    "state",
+    "nonce",
+    "code_challenge",
+    "code_challenge_method",
+];
+
 /// How long before its expiry an access token is refreshed, by default.
 #[cfg(feature = "sessions")]
 const DEFAULT_REFRESH_LEEWAY: Duration = Duration::from_secs(30);
@@ -49,6 +61,7 @@ pub struct LoginConfig {
     pub(super) redirect_uri: String,
     pub(super) callback_path: String,
     pub(super) scopes: Vec<String>,
+    pub(super) authorization_params: Vec<(String, String)>,
     pub(super) key: SealingKey,
     session_max_age: Option<Duration>,
     #[cfg(feature = "sessions")]
@@ -75,6 +88,15 @@ impl std::fmt::Debug for LoginConfig {
             .field("client_secret", &self.client_secret.as_ref().map(|_| "***"))
             .field("redirect_uri", &self.redirect_uri)
             .field("scopes", &self.scopes)
+            // The values can be personal, a login hint for example.
+            .field(
+                "authorization_params",
+                &self
+                    .authorization_params
+                    .iter()
+                    .map(|(name, _)| name.as_str())
+                    .collect::<Vec<_>>(),
+            )
             .field("login_path", &self.login_path)
             .field("logout_path", &self.logout_path)
             .field("require_login", &self.require_login)
@@ -147,6 +169,7 @@ impl LoginConfig {
             secure_cookies: parsed.scheme() == "https",
             redirect_uri,
             scopes: ["openid", "profile", "email"].map(String::from).to_vec(),
+            authorization_params: Vec::new(),
             key,
             session_max_age: None,
             #[cfg(feature = "sessions")]
@@ -190,6 +213,37 @@ impl LoginConfig {
         self.scopes = scopes.into_iter().map(Into::into).collect();
         if !self.scopes.iter().any(|scope| scope == "openid") {
             self.scopes.insert(0, "openid".to_string());
+        }
+        self
+    }
+
+    /// Adds a parameter to the authorization request that sends the browser to the provider.
+    ///
+    /// Providers have parameters of their own. Google, for one, issues a refresh token only if
+    /// the request has `access_type=offline` (and `prompt=consent` to get one again for a user
+    /// who has agreed before). Others take `login_hint`, `prompt`, `max_age`, `ui_locales`,
+    /// `acr_values` and `domain_hint`.
+    ///
+    /// A parameter with the name of one that is already added replaces it. The parameters that
+    /// the flow sets itself cannot be changed, and an attempt is ignored: `response_type`,
+    /// `client_id`, `redirect_uri`, `scope` (see [`with_scopes`](Self::with_scopes)), `state`,
+    /// `nonce`, `code_challenge` and `code_challenge_method`.
+    ///
+    /// The parameters go to the authorization endpoint only, not to the token endpoint.
+    #[must_use]
+    pub fn with_authorization_param(mut self, name: &str, value: &str) -> Self {
+        if RESERVED_AUTHORIZATION_PARAMS.contains(&name) {
+            return self;
+        }
+        match self
+            .authorization_params
+            .iter_mut()
+            .find(|(existing, _)| existing == name)
+        {
+            Some((_, existing)) => *existing = value.to_string(),
+            None => self
+                .authorization_params
+                .push((name.to_string(), value.to_string())),
         }
         self
     }
@@ -417,6 +471,41 @@ mod tests {
             .unwrap()
             .with_scopes(["email"]);
         assert_eq!(config.scopes, ["openid", "email"]);
+    }
+
+    #[test]
+    fn an_authorization_parameter_is_added_and_a_second_value_replaces_it() {
+        let config = config("https://app.example/cb")
+            .unwrap()
+            .with_authorization_param("prompt", "consent")
+            .with_authorization_param("access_type", "offline")
+            .with_authorization_param("prompt", "login");
+        assert_eq!(
+            config.authorization_params,
+            [
+                ("prompt".into(), "login".into()),
+                ("access_type".into(), "offline".into())
+            ]
+        );
+    }
+
+    #[test]
+    fn the_parameters_of_the_flow_cannot_be_set() {
+        let mut config = config("https://app.example/cb").unwrap();
+        for name in RESERVED_AUTHORIZATION_PARAMS {
+            config = config.with_authorization_param(name, "x");
+        }
+        assert!(config.authorization_params.is_empty());
+    }
+
+    #[test]
+    fn the_debug_output_names_the_parameters_but_not_their_values() {
+        let config = config("https://app.example/cb")
+            .unwrap()
+            .with_authorization_param("login_hint", "person@example.com");
+        let shown = format!("{config:?}");
+        assert!(shown.contains("login_hint"), "{shown}");
+        assert!(!shown.contains("person@example.com"), "{shown}");
     }
 
     #[test]
