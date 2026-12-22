@@ -1,0 +1,11 @@
+# axum-oidc-auth documentation
+
+| Page                                        | What is in it                                                             |
+|---------------------------------------------|---------------------------------------------------------------------------|
+| [Bearer token validation](bearer-tokens.md) | The layer for APIs: usage, custom claims, issuer, audience, configuration |
+| [Browser login](login.md)                   | The `login` feature: login, callback, logout, the session and its limits  |
+| [Caching](caching.md)                       | What is cached, for how long, and how to plug in your own cache           |
+| [Providers](providers.md)                   | Settings for Auth0, Keycloak and Google                                   |
+
+The API reference is on [docs.rs](https://docs.rs/axum-oidc-auth). Changes between releases are in
+the [changelog](../CHANGELOG.md).
