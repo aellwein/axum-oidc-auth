@@ -124,6 +124,9 @@ pub enum ReplaceOutcome {
 ///
 /// # Writing a store
 ///
+/// With the cargo feature `store-conformance`, the module `conformance` has checks that every
+/// store has to pass. Run them from the tests of your store.
+///
 /// * [`replace`](Self::replace) must be atomic: it writes only if the stored version is the
 ///   expected one. This is what lets several requests, and several instances, refresh the same
 ///   session without overwriting each other.

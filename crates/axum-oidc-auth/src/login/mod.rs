@@ -69,6 +69,8 @@
 #[cfg(feature = "sessions")]
 mod backchannel;
 mod config;
+#[cfg(feature = "store-conformance")]
+pub mod conformance;
 mod cookie;
 mod crypto;
 mod flow;

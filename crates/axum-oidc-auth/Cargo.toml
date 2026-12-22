@@ -23,6 +23,9 @@ default = []
 login = ["dep:aws-lc-rs", "reqwest/form"]
 # Server-side sessions: a store for the sessions, kept tokens and their refresh. Implies `login`.
 sessions = ["login", "dep:http-body-util", "dep:tokio", "dep:tracing"]
+# The checks that every session store has to pass, as a public module for the tests of stores.
+# They are not for production. They need to spawn tasks.
+store-conformance = ["sessions", "tokio/rt"]
 
 [dependencies]
 aws-lc-rs = { workspace = true, optional = true }
@@ -54,7 +57,7 @@ required-features = ["login"]
 
 [[test]]
 name = "session_store"
-required-features = ["sessions"]
+required-features = ["store-conformance"]
 
 [[test]]
 name = "login_sessions"
@@ -63,6 +66,10 @@ required-features = ["sessions"]
 [[test]]
 name = "login_refresh"
 required-features = ["sessions"]
+
+[[test]]
+name = "conformance_catches_bugs"
+required-features = ["store-conformance"]
 
 [[test]]
 name = "login_backchannel"

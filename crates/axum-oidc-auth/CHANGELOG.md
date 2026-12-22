@@ -20,6 +20,8 @@ All notable changes to axum-oidc-auth are listed here, newest first. The format 
 
 - Back-channel logout (`OpenID Connect Back-Channel Logout 1.0`) for sessions in a store. The layer serves `POST /auth/backchannel-logout` (`LoginConfig::with_backchannel_logout_path`), checks the logout token of the provider (signature, issuer, audience, `exp`, the logout event, `jti`, an `iat` of at most 5 minutes, `sub` or `sid`, no `nonce`), and ends the sessions of the `sid`, or of the `sub` if there is no `sid`. A token that was handled does nothing a second time. The store finds the sessions by HMAC index values (`NewSession::with_index`), so it never sees the `sub` or the `sid`.
 
+- The cargo feature `store-conformance` and the public module `login::conformance`, with the checks that every `SessionStore` has to pass (`check_store_contract`, `check_store_expiry`, `check_store_index`, `check_store_index_expiry` and `check_store_racing_replaces`). The in-memory store runs them, and so can a store of your own. They are test support, they panic when a rule is broken, and they use keys of their own and clean up after themselves, so a shared server can be used.
+
 ### Fixed
 
 - A lifetime that does not fit, such as `Duration::MAX` for a cache entry or a session of the store, no longer panics. It is cut to about 30 years. Sums of timestamps and sizes in the crate saturate instead of overflowing.

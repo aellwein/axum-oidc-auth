@@ -535,12 +535,24 @@ pub async fn check_store_contract(store: &dyn SessionStore);
 pub async fn check_store_expiry(store: &dyn SessionStore);
 pub async fn check_store_index(store: &dyn SessionStore);
 pub async fn check_store_index_expiry(store: &dyn SessionStore);
+pub async fn check_store_racing_replaces(store: Arc<dyn SessionStore>);
 ```
 
-The functions panic with a message when a check fails, so they run in any test framework. The
-in-memory store, the Redis store and the store of someone else run the same checks, and a store
-author finds the contract in one place. The module is test support, so it may panic, and it is
-documented as not for production use.
+The functions panic when a check fails, so they run in any test framework. The in-memory store,
+the Redis store and the store of someone else run the same checks, and a store author finds the
+contract in one place. The module is test support, so it may panic, and it is documented as not
+for production use.
+
+- Every run of a check uses keys and index values of its own, made unique, and deletes what it
+  created. A store that is shared with other things, or that still holds the sessions of an
+  earlier run (a Redis does), passes like an empty one.
+- `check_store_racing_replaces` spawns tasks of the runtime, so the feature enables `tokio/rt`.
+  It checks what makes a store safe for several instances: of many `replace` calls with the same
+  version, one wins.
+- A suite that cannot fail is worth nothing. `tests/conformance_catches_bugs.rs` runs the checks
+  against stores that each break one rule (a replace that ignores the version, a delete that does
+  nothing, an index that finds nothing, data that is cut at a zero byte, and so on), and every one
+  has to be found.
 
 ### Tests
 
