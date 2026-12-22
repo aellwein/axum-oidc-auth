@@ -98,10 +98,18 @@ pub trait SessionStore: Send + Sync + 'static {
     fn delete(&self, key: &str) -> StoreFuture<'_, ()>;
     /// Sets the expiry to `ttl` from now. Returns false if the session is gone or expired.
     fn extend(&self, key: &str, ttl: Duration) -> StoreFuture<'_, bool>;
+    /// Back-channel logout: deletes the live sessions created with this index value.
+    fn delete_by_subject(&self, subject_key: &str) -> StoreFuture<'_, usize>;
+    fn delete_by_sid(&self, sid_key: &str) -> StoreFuture<'_, usize>;
 }
 
 #[non_exhaustive]
-pub struct NewSession { pub data: Vec<u8>, pub ttl: Duration }
+pub struct NewSession {
+    pub data: Vec<u8>,
+    pub ttl: Duration,
+    pub subject_key: Option<String>,
+    pub sid_key: Option<String>,
+}
 ```
 
 Decisions:
@@ -112,8 +120,8 @@ Decisions:
   can use a script and an SQL store an `UPDATE ... WHERE version = ?`.
 - **`replace` never resurrects** a session. A logout on one instance cannot be undone by a refresh
   that finishes later on another.
-- **`NewSession` is `#[non_exhaustive]`**, so back-channel logout can add an index (a hash of `sub`
-  and `sid`) later without breaking stores.
+- **`NewSession` is `#[non_exhaustive]`**. Back-channel logout added the index values (an HMAC of
+  `sub` and of `sid`, see "Back-channel logout") and the two methods that use them.
 - The store key is the SHA-256 of the session ID, hex encoded. The cookie holds the ID. Someone who
   reads the store cannot build a valid cookie from it.
 

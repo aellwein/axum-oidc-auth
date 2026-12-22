@@ -114,6 +114,40 @@ Without `with_session_store` nothing changes: the stateless cookie is used.
 - A cookie of the stateless kind is ignored once a store is set, so switching logs everybody
   out once.
 
+### Back-channel logout
+
+When the user logs out at the provider, or an administrator ends their session there, the
+provider can tell the application with a back-channel logout (`OpenID Connect Back-Channel
+Logout 1.0`). The layer then ends the matching sessions, whether or not the browser comes back.
+It works with a session store only, because a session in a cookie cannot be ended from the
+server.
+
+1. Register the URL of the endpoint as the back-channel logout URI of the client at the
+   provider, for example `https://app.example/auth/backchannel-logout`. The path is
+   `with_backchannel_logout_path`, `/auth/backchannel-logout` by default. Some providers also
+   want the client set to send the session ID (`sid`).
+2. Make the endpoint reachable for the provider. It is a `POST` from the provider's servers, not
+   from a browser, so no cookie comes with it.
+
+What the layer does with a request:
+
+- The `logout_token` is checked like an ID token (signature, issuer, audience, `exp`), and then:
+  it has the back-channel logout event, a `jti`, an `iat` that is at most 5 minutes old, and a
+  `sub` or a `sid`, and it has no `nonce`.
+- If the token has a `sid`, only the sessions with that `sid` end. Otherwise all the sessions of
+  the `sub` end. The `sid` is taken from the ID token at the login, so a session that was
+  started without one is found by the `sub` only.
+- A valid token gets `200`, also if no session matches. An invalid one gets `400` and
+  `{"error":"invalid_request"}`, and the reason goes to the log at warn level. If the store
+  fails, the answer is `500`, and the provider can send the token again.
+- A token that was handled is remembered for the time it could still pass the age check, so a
+  second delivery does nothing. It cannot end a session that the user started after the first
+  one. The memory is per instance and holds up to 10,000 tokens.
+
+The store finds the sessions by two values that it gets with each session
+(`NewSession::with_index`). They are HMACs of the `sub` and of the `sid`, so the store does not
+learn them. A store of your own has to implement `delete_by_subject` and `delete_by_sid`.
+
 ### Parameters of the authorization request
 
 Providers have parameters of their own for the request that sends the browser to them. Add one

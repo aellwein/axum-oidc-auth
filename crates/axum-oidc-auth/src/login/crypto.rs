@@ -2,6 +2,8 @@
 
 use std::sync::Arc;
 
+#[cfg(feature = "sessions")]
+use aws_lc_rs::hmac;
 use aws_lc_rs::{
     aead::{AES_256_GCM, Aad, LessSafeKey, NONCE_LEN, Nonce, UnboundKey},
     constant_time, hkdf, rand,
@@ -28,7 +30,12 @@ impl hkdf::KeyType for KeyLen {
 /// The key is derived from a secret with HKDF-SHA256. Every value is bound to a purpose,
 /// so a value sealed for one cookie is rejected when presented as another.
 #[derive(Clone)]
-pub struct SealingKey(Arc<LessSafeKey>);
+pub struct SealingKey {
+    aead: Arc<LessSafeKey>,
+    /// The key of the index values (see [`SealingKey::index_value`]).
+    #[cfg(feature = "sessions")]
+    index: Arc<hmac::Key>,
+}
 
 impl std::fmt::Debug for SealingKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -57,7 +64,43 @@ impl SealingKey {
             .map_err(|_| "key derivation failed".to_string())?;
         let key = UnboundKey::new(&AES_256_GCM, &key)
             .map_err(|_| "failed to set up the cipher".to_string())?;
-        Ok(Self(Arc::new(LessSafeKey::new(key))))
+        #[cfg(feature = "sessions")]
+        let index = {
+            let okm = prk
+                .expand(&[b"session index"], KeyLen(32))
+                .map_err(|_| "key derivation failed".to_string())?;
+            let mut index = [0u8; 32];
+            okm.fill(&mut index)
+                .map_err(|_| "key derivation failed".to_string())?;
+            Arc::new(hmac::Key::new(hmac::HMAC_SHA256, &index))
+        };
+        Ok(Self {
+            aead: Arc::new(LessSafeKey::new(key)),
+            #[cfg(feature = "sessions")]
+            index,
+        })
+    }
+
+    /// The value under which a store can find the sessions of a `sub` or a `sid`, as lowercase
+    /// hexadecimal. It is an HMAC-SHA256 of the value under a key derived from the secret, with
+    /// its own `purpose`, so a store learns neither the `sub` nor the `sid`, and a value for one
+    /// purpose is not one for another.
+    #[cfg(feature = "sessions")]
+    #[must_use]
+    pub fn index_value(&self, purpose: &str, value: &str) -> String {
+        use std::fmt::Write as _;
+        let mut context = hmac::Context::with_key(&self.index);
+        context.update(purpose.as_bytes());
+        context.update(&[0]);
+        context.update(value.as_bytes());
+        context
+            .sign()
+            .as_ref()
+            .iter()
+            .fold(String::with_capacity(64), |mut out, byte| {
+                let _ = write!(out, "{byte:02x}");
+                out
+            })
     }
 
     /// Encrypts `plaintext` for `purpose` and encodes the result for use in a cookie.
@@ -68,7 +111,7 @@ impl SealingKey {
         let mut nonce = [0u8; NONCE_LEN];
         rand::fill(&mut nonce).map_err(|_| "no random data available".to_string())?;
         let mut buffer = plaintext.to_vec();
-        self.0
+        self.aead
             .seal_in_place_append_tag(
                 Nonce::assume_unique_for_key(nonce),
                 Aad::from(purpose.as_bytes()),
@@ -94,7 +137,7 @@ impl SealingKey {
         let nonce = Nonce::try_assume_unique_for_key(nonce).ok()?;
         let mut buffer = encrypted.to_vec();
         let plaintext = self
-            .0
+            .aead
             .open_in_place(nonce, Aad::from(purpose.as_bytes()), &mut buffer)
             .ok()?;
         Some(plaintext.to_vec())
@@ -172,6 +215,19 @@ mod tests {
             key().seal("session", b"hello").unwrap(),
             key().seal("session", b"hello").unwrap()
         );
+    }
+
+    #[cfg(feature = "sessions")]
+    #[test]
+    fn index_values_depend_on_the_value_the_purpose_and_the_secret() {
+        let a = key().index_value("bcl-sub", "user-1");
+        assert_eq!(a.len(), 64);
+        assert_eq!(a, key().index_value("bcl-sub", "user-1"));
+        assert_ne!(a, key().index_value("bcl-sub", "user-2"));
+        assert_ne!(a, key().index_value("bcl-sid", "user-1"));
+        let other = SealingKey::from_secret(b"another-secret-another-secret-12").unwrap();
+        assert_ne!(a, other.index_value("bcl-sub", "user-1"));
+        assert!(!a.contains("user-1"));
     }
 
     #[test]

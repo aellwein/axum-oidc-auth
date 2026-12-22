@@ -135,6 +135,100 @@ async fn check_store_expiry(store: &dyn SessionStore) {
     assert_eq!(store.load("z").await.unwrap(), None);
 }
 
+/// What every session store has to do for the index values of a session.
+async fn check_store_index(store: &dyn SessionStore) {
+    let indexed = |data: &str, subject: Option<&str>, sid: Option<&str>| {
+        new_session(data, LONG).with_index(subject.map(str::to_string), sid.map(str::to_string))
+    };
+    // Nothing is found by a value that no session has, and that is no error.
+    assert_eq!(store.delete_by_subject("nobody").await.unwrap(), 0);
+    assert_eq!(store.delete_by_sid("none").await.unwrap(), 0);
+
+    store
+        .create("a", indexed("a", Some("u1"), Some("s1")))
+        .await
+        .unwrap();
+    store
+        .create("b", indexed("b", Some("u1"), Some("s2")))
+        .await
+        .unwrap();
+    store
+        .create("c", indexed("c", Some("u2"), Some("s3")))
+        .await
+        .unwrap();
+    store.create("d", new_session("d", LONG)).await.unwrap();
+
+    // The subject and the sid are different indexes, and a value of one is not one of the other.
+    assert_eq!(store.delete_by_sid("u1").await.unwrap(), 0);
+    assert_eq!(store.delete_by_subject("s1").await.unwrap(), 0);
+    assert!(store.load("a").await.unwrap().is_some());
+
+    // A sid ends one session and no other.
+    assert_eq!(store.delete_by_sid("s1").await.unwrap(), 1);
+    assert_eq!(store.load("a").await.unwrap(), None);
+    assert!(store.load("b").await.unwrap().is_some());
+    assert_eq!(store.delete_by_sid("s1").await.unwrap(), 0);
+
+    // A subject ends all of its sessions, and the sessions of others and without an index stay.
+    store
+        .create("e", indexed("e", Some("u1"), None))
+        .await
+        .unwrap();
+    assert_eq!(store.delete_by_subject("u1").await.unwrap(), 2);
+    assert_eq!(store.load("b").await.unwrap(), None);
+    assert_eq!(store.load("e").await.unwrap(), None);
+    assert!(store.load("c").await.unwrap().is_some());
+    assert!(store.load("d").await.unwrap().is_some());
+
+    // A replace keeps the index of the session.
+    assert_eq!(
+        store.replace("c", 1, b"c2".to_vec()).await.unwrap(),
+        ReplaceOutcome::Replaced { version: 2 }
+    );
+    assert_eq!(store.delete_by_sid("s3").await.unwrap(), 1);
+
+    // A session that is deleted by its key is not found by its index, and a key can be reused
+    // with other index values.
+    store
+        .create("f", indexed("f", Some("u3"), Some("s4")))
+        .await
+        .unwrap();
+    store.delete("f").await.unwrap();
+    assert_eq!(store.delete_by_subject("u3").await.unwrap(), 0);
+    store
+        .create("f", indexed("f", Some("u4"), None))
+        .await
+        .unwrap();
+    assert_eq!(store.delete_by_subject("u3").await.unwrap(), 0);
+    assert_eq!(store.delete_by_subject("u4").await.unwrap(), 1);
+}
+
+/// An expired session is neither counted nor brought back by its index.
+async fn check_store_index_expiry(store: &dyn SessionStore) {
+    let short = Duration::from_millis(150);
+    store
+        .create(
+            "x",
+            new_session("x", short).with_index(Some("u".to_string()), Some("s".to_string())),
+        )
+        .await
+        .unwrap();
+    wait_past(short);
+    assert_eq!(store.delete_by_subject("u").await.unwrap(), 0);
+    assert_eq!(store.delete_by_sid("s").await.unwrap(), 0);
+    assert_eq!(store.load("x").await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn the_in_memory_store_finds_sessions_by_their_index() {
+    check_store_index(&InMemorySessionStore::new()).await;
+}
+
+#[tokio::test]
+async fn the_in_memory_store_does_not_count_expired_sessions_by_index() {
+    check_store_index_expiry(&InMemorySessionStore::new()).await;
+}
+
 #[tokio::test]
 async fn the_in_memory_store_keeps_the_contract() {
     check_store_contract(&InMemorySessionStore::new()).await;

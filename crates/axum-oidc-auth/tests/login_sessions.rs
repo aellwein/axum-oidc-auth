@@ -632,7 +632,8 @@ struct ForgetfulStore(InMemorySessionStore);
 
 impl SessionStore for ForgetfulStore {
     fn create(&self, key: &str, session: NewSession) -> StoreFuture<'_, ()> {
-        let forever = NewSession::new(session.data, Duration::from_secs(24 * 3600));
+        let forever = NewSession::new(session.data, Duration::from_secs(24 * 3600))
+            .with_index(session.subject_key, session.sid_key);
         self.0.create(key, forever)
     }
     fn load(&self, key: &str) -> StoreFuture<'_, Option<StoredSession>> {
@@ -646,6 +647,12 @@ impl SessionStore for ForgetfulStore {
     }
     fn extend(&self, key: &str, ttl: Duration) -> StoreFuture<'_, bool> {
         self.0.extend(key, ttl)
+    }
+    fn delete_by_subject(&self, subject_key: &str) -> StoreFuture<'_, usize> {
+        self.0.delete_by_subject(subject_key)
+    }
+    fn delete_by_sid(&self, sid_key: &str) -> StoreFuture<'_, usize> {
+        self.0.delete_by_sid(sid_key)
     }
 }
 
@@ -688,6 +695,12 @@ impl SessionStore for FailingStore {
     fn extend(&self, _: &str, _: Duration) -> StoreFuture<'_, bool> {
         Box::pin(async { Err(StoreError::backend("down")) })
     }
+    fn delete_by_subject(&self, _: &str) -> StoreFuture<'_, usize> {
+        Box::pin(async { Err(StoreError::backend("down")) })
+    }
+    fn delete_by_sid(&self, _: &str) -> StoreFuture<'_, usize> {
+        Box::pin(async { Err(StoreError::backend("down")) })
+    }
 }
 
 /// A store that answers every load with bytes that are not a session, and counts the deletes.
@@ -709,6 +722,12 @@ impl SessionStore for GarbageStore {
     }
     fn extend(&self, _: &str, _: Duration) -> StoreFuture<'_, bool> {
         Box::pin(async { Ok(false) })
+    }
+    fn delete_by_subject(&self, _: &str) -> StoreFuture<'_, usize> {
+        Box::pin(async { Ok(0) })
+    }
+    fn delete_by_sid(&self, _: &str) -> StoreFuture<'_, usize> {
+        Box::pin(async { Ok(0) })
     }
 }
 
