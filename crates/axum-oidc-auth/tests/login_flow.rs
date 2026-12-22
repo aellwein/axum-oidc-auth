@@ -462,6 +462,56 @@ async fn a_rejected_code_does_not_log_in() {
 }
 
 #[tokio::test]
+async fn a_failing_token_endpoint_gives_a_bad_gateway_without_echoing_its_answer() {
+    let idp = Idp::start();
+    let mut svc = service(config(&idp));
+    let (login_cookie, state) = begin_login(&mut svc, &idp, "/auth").await;
+    idp.state.lock().unwrap().token_response = Some((
+        "500 Internal Server Error".to_string(),
+        r#"{"error":"server_error","error_description":"database password is hunter2"}"#
+            .to_string(),
+    ));
+
+    let response = get(
+        &mut svc,
+        &format!("/auth/callback?code={CODE}&state={state}"),
+        &[&login_cookie],
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+    assert!(cookie_pair(&response, "oidc-session").is_none());
+    let body = text(response).await;
+    assert_eq!(
+        body,
+        "The token request failed: the provider refused the request."
+    );
+}
+
+#[tokio::test]
+async fn a_token_answer_that_is_not_json_gives_a_bad_gateway() {
+    let idp = Idp::start();
+    let mut svc = service(config(&idp));
+    let (login_cookie, state) = begin_login(&mut svc, &idp, "/auth").await;
+    idp.state.lock().unwrap().token_response =
+        Some(("200 OK".to_string(), "<html>login page</html>".to_string()));
+
+    let response = get(
+        &mut svc,
+        &format!("/auth/callback?code={CODE}&state={state}"),
+        &[&login_cookie],
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+    let body = text(response).await;
+    assert_eq!(
+        body,
+        "The token request failed: the answer of the provider cannot be used."
+    );
+}
+
+#[tokio::test]
 async fn a_pkce_verifier_that_does_not_match_is_refused_by_the_provider() {
     let idp = Idp::start();
     let mut svc = service(config(&idp));

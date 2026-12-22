@@ -64,6 +64,7 @@ mod crypto;
 mod flow;
 mod layer;
 mod session;
+mod token_endpoint;
 
 pub use config::{ClientAuth, LoginConfig};
 pub use layer::{OidcLoginLayer, OidcLoginService};
