@@ -20,9 +20,12 @@
 //! # Limits
 //!
 //! * A stateless session cannot be revoked before it ends. Keep
-//!   [`LoginConfig::with_session_max_age`] short.
-//! * Access and refresh tokens are not kept, and the session is not refreshed. After it
-//!   ends, the user logs in again, which is silent as long as the provider session lasts.
+//!   [`LoginConfig::with_session_max_age`] short. With the `sessions` feature the session can live
+//!   in a store instead, see `LoginConfig::with_session_store`: it can then be revoked, and the
+//!   logout ends it for good.
+//! * Without a store, access and refresh tokens are not kept. With one, the access token is kept
+//!   and handlers can use it, but it is not refreshed yet. After the session ends, the user logs
+//!   in again, which is silent as long as the provider session lasts.
 //! * Logging out ends the session of this application and, if the provider announces an
 //!   end session endpoint, the session at the provider. Logout by `GET` can be triggered by
 //!   any site, which at most logs the user out.
@@ -66,10 +69,14 @@ mod layer;
 mod session;
 #[cfg(feature = "sessions")]
 mod store;
+#[cfg(feature = "sessions")]
+mod stored;
 mod token_endpoint;
 
 pub use config::{ClientAuth, LoginConfig};
 pub use layer::{OidcLoginLayer, OidcLoginService};
+#[cfg(feature = "sessions")]
+pub use session::AccessTokenError;
 pub use session::{LoginRejection, OptionalSession, Session};
 #[cfg(feature = "sessions")]
 pub use store::{

@@ -12,7 +12,7 @@ use crate::cache::{InMemoryCache, JwksCache};
 use super::{
     config::LoginConfig,
     flow::{
-        Shared, handle_callback, handle_logout, login_url, method_not_allowed, read_session,
+        Shared, handle_callback, handle_logout, load_session, login_url, method_not_allowed,
         redirect_to, start_login, unauthorized,
     },
     session::LoginContext,
@@ -143,7 +143,7 @@ where
                 });
             }
 
-            let session = read_session::<T>(config, req.headers());
+            let session = load_session::<T>(config, req.headers()).await;
             let login_url = login_url(
                 config,
                 req.uri().path_and_query().map_or("/", |pq| pq.as_str()),

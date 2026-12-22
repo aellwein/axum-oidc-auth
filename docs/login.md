@@ -54,4 +54,42 @@ How it is secured:
 Limits to know about: a stateless session cannot be revoked before it ends, so keep
 `with_session_max_age` short (default 30 minutes). Access and refresh tokens are not kept and
 the session is not refreshed. Claims are a snapshot from the login. Logout by `GET` can be
-triggered by any site and at most logs the user out.
+triggered by any site and at most logs the user out. The `sessions` feature, below, lifts the
+first two limits.
+
+## Server-side sessions (feature `sessions`)
+
+With the `sessions` feature (which implies `login`), the session can live in a store on the
+server instead of in the cookie:
+
+```toml
+axum-oidc-auth = { version = "0.1", features = ["sessions"] }
+```
+
+```rust,ignore
+use std::sync::Arc;
+use axum_oidc_auth::login::{InMemorySessionStore, LoginConfig};
+
+let config = LoginConfig::new(issuer, client_id, redirect_uri, secret)?
+    .with_session_store(Arc::new(InMemorySessionStore::new()));
+```
+
+Without `with_session_store` nothing changes: the stateless cookie is used.
+
+- The cookie holds only a random identifier of 256 bits. The claims and the tokens are in the
+  store, encrypted with the key derived from your session secret. The store key is a hash of
+  the identifier, so someone who reads the store gets neither tokens nor usable cookies.
+- A session can be revoked. The logout deletes it, and a cookie that was kept is dead.
+- Every login gets a new identifier, and ends the session that the browser had before.
+- A session ends at its absolute limit (`with_session_max_age`, 6 hours by default with a store),
+  or when it has not been used for the idle timeout (`with_session_idle_timeout`, 30 minutes by
+  default), whichever comes first.
+- The access token is available to handlers with `Session::access_token()`, which returns an
+  error once it has expired. It is checked against the `at_hash` claim of the ID token when the
+  claim is there. The refresh token is kept, but not used yet.
+- A cookie of the stateless kind is ignored once a store is set, so switching logs everybody
+  out once.
+
+`InMemorySessionStore` is for a single instance. It forgets everything on a restart, and
+instances do not share it. For several instances, implement `SessionStore` on a shared database.
+The contract is on the trait.

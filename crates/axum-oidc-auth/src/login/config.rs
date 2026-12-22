@@ -2,9 +2,25 @@
 
 use std::time::Duration;
 
+#[cfg(feature = "sessions")]
+use std::sync::Arc;
+
 use crate::{OidcError, config::AuthenticationConfigProvider};
 
 use super::crypto::SealingKey;
+#[cfg(feature = "sessions")]
+use super::store::SessionStore;
+
+/// The lifetime of a session in the cookie, when it is not set.
+const DEFAULT_COOKIE_SESSION_MAX_AGE: Duration = Duration::from_secs(30 * 60);
+
+/// The lifetime of a session in a store, when it is not set.
+#[cfg(feature = "sessions")]
+const DEFAULT_STORED_SESSION_MAX_AGE: Duration = Duration::from_secs(6 * 60 * 60);
+
+/// How long a stored session may go unused before it ends, when it is not set.
+#[cfg(feature = "sessions")]
+const DEFAULT_SESSION_IDLE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
 /// How the client authenticates itself at the token endpoint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -30,7 +46,11 @@ pub struct LoginConfig {
     pub(super) callback_path: String,
     pub(super) scopes: Vec<String>,
     pub(super) key: SealingKey,
-    pub(super) session_max_age: Duration,
+    session_max_age: Option<Duration>,
+    #[cfg(feature = "sessions")]
+    pub(super) session_idle_timeout: Duration,
+    #[cfg(feature = "sessions")]
+    pub(super) session_store: Option<Arc<dyn SessionStore>>,
     pub(super) login_timeout: Duration,
     pub(super) login_path: String,
     pub(super) logout_path: String,
@@ -122,7 +142,11 @@ impl LoginConfig {
             redirect_uri,
             scopes: ["openid", "profile", "email"].map(String::from).to_vec(),
             key,
-            session_max_age: Duration::from_secs(30 * 60),
+            session_max_age: None,
+            #[cfg(feature = "sessions")]
+            session_idle_timeout: DEFAULT_SESSION_IDLE_TIMEOUT,
+            #[cfg(feature = "sessions")]
+            session_store: None,
             login_timeout: Duration::from_secs(10 * 60),
             login_path: "/auth".to_string(),
             logout_path: "/auth/logout".to_string(),
@@ -162,14 +186,55 @@ impl LoginConfig {
         self
     }
 
-    /// Sets how long a login lasts before the user has to log in again. Defaults to 30
-    /// minutes.
+    /// Sets how long a login lasts before the user has to log in again.
     ///
-    /// Sessions are stateless: the cookie carries them, so they cannot be revoked before
-    /// they end. Keep this short.
+    /// Without a session store the cookie carries the session, so it cannot be revoked before it
+    /// ends. Keep this short, the default is 30 minutes. With a session store (see
+    /// `with_session_store`, feature `sessions`) this is the absolute lifetime of a session,
+    /// whatever else happens to it, and the default is 6 hours.
     #[must_use]
     pub fn with_session_max_age(mut self, max_age: Duration) -> Self {
-        self.session_max_age = max_age;
+        self.session_max_age = Some(max_age);
+        self
+    }
+
+    /// How long a login lasts: what was set, or the default for the way sessions are kept.
+    pub(super) fn max_age(&self) -> Duration {
+        #[cfg(feature = "sessions")]
+        if self.session_store.is_some() {
+            return self
+                .session_max_age
+                .unwrap_or(DEFAULT_STORED_SESSION_MAX_AGE);
+        }
+        self.session_max_age
+            .unwrap_or(DEFAULT_COOKIE_SESSION_MAX_AGE)
+    }
+
+    /// Keeps the sessions in `store` instead of in the cookie (feature `sessions`).
+    ///
+    /// The cookie then holds only a random identifier. The store holds the claims and the tokens
+    /// of the session, encrypted, so a session can be revoked, and the access token can be used by
+    /// handlers. See [`SessionStore`] for what a store has to do, and
+    /// [`InMemorySessionStore`](super::InMemorySessionStore) for a store for a single instance.
+    ///
+    /// A cookie of the stateless kind is ignored once a store is set, so switching logs everybody
+    /// out once.
+    #[cfg(feature = "sessions")]
+    #[must_use]
+    pub fn with_session_store(mut self, store: Arc<dyn SessionStore>) -> Self {
+        self.session_store = Some(store);
+        self
+    }
+
+    /// Sets how long a stored session may go unused before it ends (feature `sessions`).
+    /// Defaults to 30 minutes. It only applies with a session store.
+    ///
+    /// The absolute limit of [`with_session_max_age`](Self::with_session_max_age) holds
+    /// regardless.
+    #[cfg(feature = "sessions")]
+    #[must_use]
+    pub fn with_session_idle_timeout(mut self, timeout: Duration) -> Self {
+        self.session_idle_timeout = timeout;
         self
     }
 

@@ -6,10 +6,13 @@ All notable changes to axum-oidc-auth are listed here, newest first. The format 
 
 ### Added
 
-- The cargo feature `sessions`, which implies `login`. It adds the `SessionStore` trait for server-side sessions, with `NewSession`, `StoredSession`, `ReplaceOutcome` and `StoreError`, and `InMemorySessionStore`, a store for a single instance. The login layer does not use a store yet.
+- The cargo feature `sessions`, which implies `login`. It adds the `SessionStore` trait for server-side sessions, with `NewSession`, `StoredSession`, `ReplaceOutcome` and `StoreError`, and `InMemorySessionStore`, a store for a single instance.
+- `LoginConfig::with_session_store` keeps the sessions in a store. The cookie then holds only a random identifier, the claims and tokens are stored encrypted under a hash of it, a logout revokes the session, and every login gets a new identifier. `LoginConfig::with_session_idle_timeout` ends a stored session that is not used (30 minutes by default).
+- `Session::access_token`, `Session::access_token_expires_at` and `Session::has_refresh_token` for sessions in a store, and `AccessTokenError`. The access token is checked against the `at_hash` claim of the ID token when the claim is there. The refresh token is kept but not used yet.
 
 ### Changed
 
+- `LoginConfig::with_session_max_age` is the absolute lifetime of a stored session, and defaults to 6 hours with a store. Without a store it stays at 30 minutes.
 - When the token request of a login fails, the page names a general reason, for example "the provider refused the request", and no longer the HTTP status or the text of a transport error. Nothing the provider sent is shown.
 
 ## 0.1.0 - 2026-12-20

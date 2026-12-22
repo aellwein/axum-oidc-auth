@@ -18,6 +18,8 @@ use crate::{
     validation::{get_oidc_config, resolve_expected_issuer, validate_and_cache_token},
 };
 
+#[cfg(feature = "sessions")]
+use super::stored::{self, SessionRecord, Tokens};
 use super::{
     config::{ClientAuth, LoginConfig},
     cookie::{clear_cookie, get_cookie, set_cookie},
@@ -226,7 +228,21 @@ pub(super) fn read_session<T: DeserializeOwned>(
         claims: payload.claims,
         expires_at: payload.expires_at,
         id_token_hint: payload.id_token_hint,
+        #[cfg(feature = "sessions")]
+        tokens: None,
     })
+}
+
+/// Reads the session of a request, from the store if the layer has one, else from the cookie.
+pub(super) async fn load_session<T: DeserializeOwned + Send>(
+    config: &LoginConfig,
+    headers: &HeaderMap,
+) -> Option<Session<T>> {
+    #[cfg(feature = "sessions")]
+    if let Some(store) = config.session_store.as_deref() {
+        return stored::load(config, store, headers).await;
+    }
+    read_session(config, headers)
 }
 
 /// Seals the session. The ID token is left out if the cookie would get too large with it.
@@ -335,6 +351,29 @@ pub(super) async fn start_login(shared: &Shared, query: Option<&str>) -> Respons
 #[derive(Deserialize)]
 struct TokenResponse {
     id_token: Option<String>,
+    #[cfg_attr(not(feature = "sessions"), allow(dead_code))]
+    access_token: Option<String>,
+    #[cfg_attr(not(feature = "sessions"), allow(dead_code))]
+    refresh_token: Option<String>,
+    #[serde(default, deserialize_with = "lenient_seconds")]
+    #[cfg_attr(not(feature = "sessions"), allow(dead_code))]
+    expires_in: Option<u64>,
+    #[cfg_attr(not(feature = "sessions"), allow(dead_code))]
+    scope: Option<String>,
+}
+
+/// Reads a number of seconds that a provider sends as a number or, some do, as a text. A value
+/// that is neither is ignored instead of failing the whole login.
+fn lenient_seconds<'de, D>(deserializer: D) -> Result<Option<u64>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(match value {
+        Some(serde_json::Value::Number(n)) => n.as_u64(),
+        Some(serde_json::Value::String(s)) => s.trim().parse().ok(),
+        _ => None,
+    })
 }
 
 /// Exchanges the authorization `code` for tokens at the token endpoint.
@@ -478,7 +517,15 @@ where
             );
         }
     };
-    let Some(id_token) = tokens.id_token else {
+    #[cfg_attr(not(feature = "sessions"), allow(unused_variables))]
+    let TokenResponse {
+        id_token,
+        access_token,
+        refresh_token,
+        expires_in,
+        scope,
+    } = tokens;
+    let Some(id_token) = id_token else {
         return fail(
             StatusCode::BAD_GATEWAY,
             "The provider returned no ID token.",
@@ -511,6 +558,21 @@ where
     if let Err(message) = check_id_token_claims(&claims, &login.nonce, &config.client_id) {
         return fail(StatusCode::UNAUTHORIZED, &message);
     }
+    // The access token is kept with a stored session, so it has to belong to this ID token.
+    #[cfg(feature = "sessions")]
+    if config.session_store.is_some()
+        && let Some(access_token) = access_token.as_deref()
+    {
+        let checked = jsonwebtoken::decode_header(&id_token)
+            .map_err(|e| format!("the ID token header: {e}"))
+            .and_then(|header| stored::check_access_token_hash(&claims, header.alg, access_token));
+        if let Err(message) = checked {
+            return fail(
+                StatusCode::UNAUTHORIZED,
+                &format!("The login was refused: {message}"),
+            );
+        }
+    }
     let claims: T = match serde_json::from_value(claims) {
         Ok(claims) => claims,
         Err(e) => {
@@ -521,7 +583,42 @@ where
         }
     };
 
-    let expires_at = unix_now() + config.session_max_age.as_secs();
+    #[cfg(feature = "sessions")]
+    if let Some(store) = config.session_store.as_deref() {
+        let issued = IssuedTokens {
+            access_token,
+            refresh_token,
+            expires_in,
+            scope,
+        };
+        let session_id = match serde_json::to_value(&claims) {
+            Ok(claims) => {
+                start_stored_session(config, store, headers, claims, &id_token, issued).await
+            }
+            Err(e) => Err(format!("session: {e}")),
+        };
+        return match session_id {
+            Ok(id) => redirect(
+                &login.return_to,
+                &[
+                    clear_login.clone(),
+                    set_cookie(
+                        &config.session_cookie_name(),
+                        &id,
+                        config.max_age(),
+                        config.secure_cookies,
+                    ),
+                ],
+            ),
+            // What went wrong is the store's business, and not for the page.
+            Err(_) => fail(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "The session could not be started. Please try again.",
+            ),
+        };
+    }
+
+    let expires_at = unix_now() + config.max_age().as_secs();
     let sealed = match seal_session(config, &claims, expires_at, &id_token) {
         Ok(sealed) => sealed,
         Err(message) => return fail(StatusCode::INTERNAL_SERVER_ERROR, &message),
@@ -534,14 +631,69 @@ where
             set_cookie(
                 &config.session_cookie_name(),
                 &sealed,
-                config.session_max_age,
+                config.max_age(),
                 config.secure_cookies,
             ),
         ],
     )
 }
 
+/// What the token endpoint issued besides the ID token.
+#[cfg(feature = "sessions")]
+struct IssuedTokens {
+    access_token: Option<String>,
+    refresh_token: Option<String>,
+    expires_in: Option<u64>,
+    scope: Option<String>,
+}
+
+/// Starts the stored session of a login and returns its identifier, which goes into the cookie.
+///
+/// The session of the request, if it has one, is deleted first, so a session identifier that the
+/// browser had before the login does not live on, and the new session gets an identifier of its
+/// own.
+#[cfg(feature = "sessions")]
+async fn start_stored_session(
+    config: &LoginConfig,
+    store: &dyn super::store::SessionStore,
+    headers: &HeaderMap,
+    claims: serde_json::Value,
+    id_token: &str,
+    issued: IssuedTokens,
+) -> Result<String, String> {
+    stored::delete(config, store, headers).await;
+    let now = unix_now();
+    let tokens = issued.access_token.map(|access_token| Tokens {
+        access_token,
+        access_expires_at: issued.expires_in.map(|seconds| now.saturating_add(seconds)),
+        refresh_token: issued.refresh_token,
+        scope: issued.scope,
+    });
+    let record = SessionRecord::new(
+        claims,
+        config.store_id_token_hint.then(|| id_token.to_string()),
+        now + config.max_age().as_secs(),
+        tokens,
+    );
+    stored::create(config, store, &record).await
+}
+
 // ---- logout --------------------------------------------------------------------------
+
+/// Ends the session of the request on this side and returns the ID token it holds, which the
+/// provider wants as a hint to end its own session.
+async fn end_session_of<T: DeserializeOwned>(
+    config: &LoginConfig,
+    headers: &HeaderMap,
+) -> Option<String> {
+    #[cfg(feature = "sessions")]
+    if let Some(store) = config.session_store.as_deref() {
+        let hint = stored::id_token_hint(config, store, headers).await;
+        stored::delete(config, store, headers).await;
+        return hint;
+    }
+    read_session::<T>(config, headers).and_then(|session| session.id_token_hint)
+}
 
 /// Ends the session: clears the session cookie, and sends the browser to the provider's end
 /// session endpoint if it announces one, so the provider session ends too. Without such an
@@ -555,7 +707,7 @@ where
         &config.session_cookie_name(),
         config.secure_cookies,
     )];
-    let hint = read_session::<T>(config, headers).and_then(|session| session.id_token_hint);
+    let hint = end_session_of::<T>(config, headers).await;
 
     let landing = reqwest::Url::parse(&config.redirect_uri)
         .and_then(|base| base.join(&config.post_logout_redirect))

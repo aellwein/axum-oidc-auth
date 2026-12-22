@@ -18,6 +18,82 @@ pub struct Session<T> {
     /// When the session ends, in seconds since the Unix epoch.
     pub expires_at: u64,
     pub(super) id_token_hint: Option<String>,
+    #[cfg(feature = "sessions")]
+    pub(super) tokens: Option<SessionTokens>,
+}
+
+/// What a stored session knows about its tokens. The refresh token is not in here: only the
+/// layer uses it.
+#[cfg(feature = "sessions")]
+#[derive(Clone)]
+pub(super) struct SessionTokens {
+    pub access_token: String,
+    pub access_expires_at: Option<u64>,
+    pub has_refresh_token: bool,
+}
+
+#[cfg(feature = "sessions")]
+impl std::fmt::Debug for SessionTokens {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SessionTokens")
+            .field("access_token", &"***")
+            .field("access_expires_at", &self.access_expires_at)
+            .field("has_refresh_token", &self.has_refresh_token)
+            .finish()
+    }
+}
+
+/// Why a session has no usable access token.
+#[cfg(feature = "sessions")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum AccessTokenError {
+    /// The provider issued no access token, or the session is not kept in a store.
+    #[error("the session has no access token")]
+    NotIssued,
+    /// The access token has expired, and the session has no way to get a new one.
+    #[error("the access token has expired")]
+    Expired,
+}
+
+#[cfg(feature = "sessions")]
+impl<T> Session<T> {
+    /// The access token of the session, for calls to an API on behalf of the user.
+    ///
+    /// Only a session that is kept in a store has one (see
+    /// [`LoginConfig::with_session_store`](super::LoginConfig::with_session_store)). The token is
+    /// checked against its expiry every time, so a token that is returned is one that the provider
+    /// has not expired yet, as far as the clock of this server can tell.
+    ///
+    /// # Errors
+    /// [`AccessTokenError::NotIssued`] if there is no access token, and
+    /// [`AccessTokenError::Expired`] if it has expired.
+    pub fn access_token(&self) -> Result<&str, AccessTokenError> {
+        let tokens = self.tokens.as_ref().ok_or(AccessTokenError::NotIssued)?;
+        if tokens
+            .access_expires_at
+            .is_some_and(|expires_at| expires_at <= super::flow::unix_now())
+        {
+            return Err(AccessTokenError::Expired);
+        }
+        Ok(&tokens.access_token)
+    }
+
+    /// When the access token expires, in seconds since the Unix epoch, if the provider said.
+    #[must_use]
+    pub fn access_token_expires_at(&self) -> Option<u64> {
+        self.tokens
+            .as_ref()
+            .and_then(|tokens| tokens.access_expires_at)
+    }
+
+    /// Whether the session holds a refresh token. The token itself is never given to handlers.
+    #[must_use]
+    pub fn has_refresh_token(&self) -> bool {
+        self.tokens
+            .as_ref()
+            .is_some_and(|tokens| tokens.has_refresh_token)
+    }
 }
 
 /// The content of the session cookie.
@@ -148,6 +224,8 @@ mod tests {
             claims: "alice".to_string(),
             expires_at: 1,
             id_token_hint: None,
+            #[cfg(feature = "sessions")]
+            tokens: None,
         }
     }
 
