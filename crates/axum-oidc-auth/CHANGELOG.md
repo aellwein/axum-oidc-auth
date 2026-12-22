@@ -11,6 +11,7 @@ All notable changes to axum-oidc-auth are listed here, newest first. The format 
 - `Session::access_token`, `Session::access_token_expires_at` and `Session::has_refresh_token` for sessions in a store, and `AccessTokenError`. The access token is checked against the `at_hash` claim of the ID token when the claim is there. The refresh token is kept, and used by the refresh.
 
 - The layer refreshes the access token of a stored session with its refresh token, shortly before the access token expires (`LoginConfig::with_refresh_leeway`, 30 seconds by default). Requests that come in together cause one refresh, a rotated refresh token is kept, and a refresh never extends the absolute limit of the session. A refused refresh token ends the session. A failure that may pass keeps it, and `Session::access_token` then returns the new `AccessTokenError::RefreshFailed(RefreshFailure)`.
+- `LoginConfig::with_authorization_param` adds a parameter of the provider to the authorization request, for example Google's `access_type=offline`, which Google needs to issue a refresh token. The parameters that the flow sets itself cannot be changed.
 - `tracing` is an optional dependency of the `sessions` feature. The layer logs a failed refresh at warn level, without tokens.
 
 ### Changed

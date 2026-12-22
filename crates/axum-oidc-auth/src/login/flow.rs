@@ -307,19 +307,23 @@ pub(super) async fn start_login(shared: &Shared, query: Option<&str>) -> Respons
     let challenge = code_challenge(&verifier);
     let scope = config.scopes.join(" ");
 
-    let location = match url_with_query(
-        authorization_endpoint,
-        &[
-            ("response_type", "code"),
-            ("client_id", &config.client_id),
-            ("redirect_uri", &config.redirect_uri),
-            ("scope", &scope),
-            ("state", &state),
-            ("nonce", &nonce),
-            ("code_challenge", &challenge),
-            ("code_challenge_method", "S256"),
-        ],
-    ) {
+    let mut pairs = vec![
+        ("response_type", "code"),
+        ("client_id", config.client_id.as_str()),
+        ("redirect_uri", config.redirect_uri.as_str()),
+        ("scope", scope.as_str()),
+        ("state", state.as_str()),
+        ("nonce", nonce.as_str()),
+        ("code_challenge", challenge.as_str()),
+        ("code_challenge_method", "S256"),
+    ];
+    pairs.extend(
+        config
+            .authorization_params
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_str())),
+    );
+    let location = match url_with_query(authorization_endpoint, &pairs) {
         Ok(location) => location,
         Err(message) => return failure(StatusCode::BAD_GATEWAY, &message, &[]),
     };

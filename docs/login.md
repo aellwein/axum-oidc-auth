@@ -91,6 +91,15 @@ Without `with_session_store` nothing changes: the stateless cookie is used.
 - A cookie of the stateless kind is ignored once a store is set, so switching logs everybody
   out once.
 
+### Parameters of the authorization request
+
+Providers have parameters of their own for the request that sends the browser to them. Add one
+with `LoginConfig::with_authorization_param`, for example Google's `access_type=offline`, or
+`login_hint`, `prompt`, `max_age` and `acr_values`. A second value for the same name replaces the
+first. The parameters that the flow sets itself (`response_type`, `client_id`, `redirect_uri`,
+`scope`, `state`, `nonce`, `code_challenge`, `code_challenge_method`) cannot be changed, and an
+attempt is ignored. Scopes are set with `with_scopes`.
+
 ### Refreshing the access token
 
 If the provider issued a refresh token, the layer refreshes the access token on the first request
@@ -99,11 +108,12 @@ handler runs. A session whose access token has no known expiry is not refreshed.
 
 An application asks for a refresh token like this:
 
-| Provider                      | How to get a refresh token                                              |
-|-------------------------------|-------------------------------------------------------------------------|
-| Keycloak, Authentik, Entra ID | add the scope `offline_access` with `with_scopes`                       |
-| Auth0, Okta                   | add the scope `offline_access`, and allow offline access for the API    |
-| Google                        | needs `access_type=offline` in the authorization request, not supported |
+| Provider                      | How to get a refresh token                                             |
+|-------------------------------|------------------------------------------------------------------------|
+| Keycloak, Authentik, Entra ID | add the scope `offline_access` with `with_scopes`                      |
+| Auth0, Okta                   | add the scope `offline_access`, and allow offline access for the API   |
+| Google                        | `with_authorization_param("access_type", "offline")`                   |
+|                               | and `("prompt", "consent")` to get one again for a user who has agreed |
 
 - **Rotation.** A new refresh token from the provider replaces the old one. Without one, the old
   one stays in use.

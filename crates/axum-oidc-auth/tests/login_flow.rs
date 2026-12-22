@@ -212,6 +212,54 @@ async fn the_login_redirects_to_the_provider_with_pkce_state_and_nonce() {
 }
 
 #[tokio::test]
+async fn extra_authorization_parameters_go_to_the_provider() {
+    let idp = Idp::start();
+    let mut svc = service(
+        config(&idp)
+            .with_authorization_param("access_type", "offline")
+            .with_authorization_param("prompt", "consent")
+            .with_authorization_param("login_hint", "ann smith@example.com"),
+    );
+
+    let response = get(&mut svc, "/auth", &[]).await;
+
+    let pairs = query_of(&location(&response));
+    assert_eq!(param(&pairs, "access_type"), "offline");
+    assert_eq!(param(&pairs, "prompt"), "consent");
+    assert_eq!(param(&pairs, "login_hint"), "ann smith@example.com");
+    assert_eq!(param(&pairs, "scope"), "openid profile email");
+}
+
+#[tokio::test]
+async fn extra_authorization_parameters_cannot_replace_the_ones_the_flow_sets() {
+    let idp = Idp::start();
+    let mut svc = service(
+        config(&idp)
+            .with_authorization_param("state", "chosen")
+            .with_authorization_param("nonce", "chosen")
+            .with_authorization_param("scope", "admin")
+            .with_authorization_param("redirect_uri", "https://evil.example/cb")
+            .with_authorization_param("code_challenge", "chosen")
+            .with_authorization_param("prompt", "consent"),
+    );
+
+    let (response, _) = log_in(&mut svc, &idp, "/").await;
+
+    // The login still works, so the state and the nonce are the ones of the flow.
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert!(cookie_pair(&response, "oidc-session").is_some());
+    let start = get(&mut svc, "/auth", &[]).await;
+    let target = location(&start);
+    let pairs = query_of(&target);
+    for name in ["state", "nonce", "scope", "redirect_uri", "code_challenge"] {
+        assert_eq!(pairs.iter().filter(|(k, _)| k == name).count(), 1, "{name}");
+        assert_ne!(param(&pairs, name), "chosen", "{name}");
+    }
+    assert_eq!(param(&pairs, "scope"), "openid profile email");
+    assert_eq!(param(&pairs, "prompt"), "consent");
+}
+
+#[tokio::test]
 async fn every_login_uses_fresh_secrets() {
     let idp = Idp::start();
     let mut svc = service(config(&idp));

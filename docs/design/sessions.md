@@ -41,7 +41,7 @@ LoginConfig::with_session_store(store: Arc<dyn SessionStore>) -> Self
 LoginConfig::with_session_idle_timeout(d: Duration) -> Self   // default 30 minutes
 LoginConfig::with_session_max_age(d: Duration) -> Self        // existing; the absolute limit
 LoginConfig::with_refresh_leeway(d: Duration) -> Self         // default 30 seconds
-LoginConfig::with_authorization_param(k: &str, v: &str) -> Self // for example access_type=offline (next step)
+LoginConfig::with_authorization_param(k: &str, v: &str) -> Self // for example access_type=offline; feature `login`
 
 // Handlers.
 Session<T>::access_token(&self) -> Result<&str, AccessTokenError>
