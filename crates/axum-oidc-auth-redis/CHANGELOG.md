@@ -6,5 +6,6 @@ All notable changes to axum-oidc-auth-redis are listed here, newest first. The f
 
 ### Added
 
+- `RedisCache`, a `Cache` of `axum-oidc-auth` for Redis and Valkey, so several instances share the OpenID configuration, the signing keys and validated tokens. Every entry is one string with the lifetime as its expiry, and `set_if_absent` is one `SET NX PX`. A server that cannot be reached is a miss. It is built from a `redis::aio::ConnectionManager` and takes a key prefix (`with_prefix`).
 - `RedisSessionStore`, a `SessionStore` of `axum-oidc-auth` for Redis and Valkey, so several instances of an application share their sessions, including refresh and back-channel logout. It is built from a `redis::aio::ConnectionManager` and takes a key prefix (`with_prefix`). Every operation is one Lua script, so it is atomic. The tests run against Valkey. Redis Cluster is not supported.
 - The crate re-exports `redis`, so an application builds the connection with exactly the version that `RedisSessionStore::new` takes.

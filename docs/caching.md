@@ -11,6 +11,27 @@ network call to the provider in the normal case:
 The cache keys are typed, so the different kinds cannot be mixed up. The lifetimes are configured
 with the methods of `AuthenticationConfigProvider`, see [Bearer token validation](bearer-tokens.md).
 
+## Redis and Valkey
+
+The crate `axum-oidc-auth-redis` has `RedisCache`, a `Cache` for Redis and Valkey:
+
+```rust
+use std::sync::Arc;
+
+use axum_oidc_auth::OidcAuthenticationLayer;
+use axum_oidc_auth_redis::RedisCache;
+
+let client = redis::Client::open("redis://valkey.internal:6379/0")?;
+let manager = redis::aio::ConnectionManager::new(client).await?;
+
+let layer = OidcAuthenticationLayer::with_cache(config, Arc::new(RedisCache::new(manager)));
+```
+
+A token that one instance has validated is accepted by the others without another signature check
+until its cache entry expires. If the server cannot be reached, the layers go to the provider
+instead. Set a response timeout on the connection, because the cache is used on the request path.
+`OidcLoginLayer::with_cache` takes it as well.
+
 ## Custom Cache Backend
 
 The cache is the trait `Cache`. Its methods are async, so a backend that is shared by several
