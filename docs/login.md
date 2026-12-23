@@ -4,7 +4,7 @@ The layers above validate bearer tokens. For a web application whose users log i
 browser, enable the `login` feature:
 
 ```toml
-axum-oidc-auth = { version = "0.1", features = ["login"] }
+axum-oidc-auth = { version = "1", features = ["login"] }
 ```
 
 `OidcLoginLayer` serves the login itself: `/auth` sends the browser to the provider, the path
@@ -81,7 +81,7 @@ With the `sessions` feature (which implies `login`), the session can live in a s
 server instead of in the cookie:
 
 ```toml
-axum-oidc-auth = { version = "0.1", features = ["sessions"] }
+axum-oidc-auth = { version = "1", features = ["sessions"] }
 ```
 
 ```rust,ignore
@@ -120,8 +120,8 @@ Without `with_session_store` nothing changes: the stateless cookie is used.
 `axum-oidc-auth-redis`, which keeps the sessions in Redis or Valkey:
 
 ```toml
-axum-oidc-auth = { version = "0.1", features = ["sessions"] }
-axum-oidc-auth-redis = "0.1"
+axum-oidc-auth = { version = "1", features = ["sessions"] }
+axum-oidc-auth-redis = "1"
 ```
 
 ```rust,ignore

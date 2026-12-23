@@ -2,7 +2,19 @@
 
 All notable changes to axum-oidc-auth are listed here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/). While the version is below 1.0, a minor release can contain breaking changes. They are marked and explained.
 
-## Unreleased
+## 1.0.0 - 2026-12-23
+
+The 1.0.0 release. The public API is frozen: from here on, a breaking change needs a new major version. The 0.x versions are discontinued, so move to 1.0.0. This release also adds server-side sessions with token refresh, token revocation, userinfo, back-channel logout, and the new crate `axum-oidc-auth-redis`, which is released together with this one.
+
+### Upgrade from 0.1.0
+
+- **Cache:** `JwksCache` is now `Cache`, and its methods return futures (`CacheFuture`). Box the body of each method with `Box::pin(async move { .. })`. A backend failure is answered with a miss, and `set_if_absent` is new, with a default.
+- **Error types:** `AuthenticationError` is removed, and the `Claims` extractor rejects with `OidcError`. A request that the layer did not validate gets `500` and not `401`.
+- **`match` on `OidcError`, `LoginRejection` and `ClientAuth`:** add a wildcard arm. The types are `#[non_exhaustive]`.
+- **`OidcConfiguration`:** it is `#[non_exhaustive]` and has the new endpoints `revocation_endpoint` and `userinfo_endpoint`. Create it with `OidcConfiguration::new(jwks_uri, issuer)` and the `with_*` methods, not with a struct literal.
+- **`SessionStore`** (only if you implemented it): add `delete_by_subject` and `delete_by_sid`, and keep `NewSession::subject_key` and `sid_key` with each session. Run the checks of the `store-conformance` feature.
+- **Internals:** the modules `jwks`, `token` and `validation`, `config::resolve_expected_audience` and the cache key types are no longer public.
+- **Dependency:** use `axum-oidc-auth = "1"`.
 
 ### Added
 
