@@ -27,7 +27,7 @@ Add the crate to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-axum-oidc-auth = "0.1"
+axum-oidc-auth = "1"
 ```
 
 Validate bearer tokens on a route:
