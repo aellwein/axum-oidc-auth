@@ -105,7 +105,8 @@ half-configured, which is what this design avoids.
 
 - **Setters do not fail.** Every setter takes `impl TryInto<Newtype>` and returns the builder. An
   invalid value is recorded, and `build()` reports all of them together with the host and the field
-  (`BuildError`, `#[non_exhaustive]`). A chain is never interrupted by `?`.
+  (`BuildError`, a `#[non_exhaustive]` struct with a list of `BuildProblem`s: host, setting, text).
+  A chain is never interrupted by `?`.
 - **Newtypes for the values that look alike:** `ProviderUrl`, `ClientId`, `ClientSecret` (redacted
   in `Debug`), `RedirectUri`, `SessionSecret` (at least 32 bytes, checked on creation), `HostName`.
   They implement `FromStr` and `TryFrom<&str>`, so plain strings still work in the setters, and a
@@ -125,7 +126,8 @@ half-configured, which is what this design avoids.
 ### Hosts
 
 - `Host::builder("app.example")` names the host and port the settings belong to. The host is
-  compared in lower case, with the default port left out. With a login, `build()` refuses a host
+  compared in lower case, with the default port left out (in the first version, only the port 443;
+  the default port of plain HTTP follows with the login, which knows the scheme). With a login, `build()` refuses a host
   that is not the host of the redirect URI: the callback has to arrive where the login started.
 - A request is matched by the authority of an absolute request URI, or else the `Host` header, and
   by `X-Forwarded-Host` only if it is switched on (below). A value with credentials, a path or a
@@ -206,8 +208,8 @@ it follows these rules, and a review rejects a change that does not:
   it has the value that was hard-coded before. A new option that `build()` requires is a breaking
   change.
 - **A changed default is a breaking change,** also if the code still compiles.
-- **Public types are `#[non_exhaustive]`:** `HostSettings`, every error and option enum
-  (`BuildError`, `UnknownHosts`, `ClientAuth`, ...), so fields and variants can be added. There are
+- **Public types are `#[non_exhaustive]`:** `HostSettings`, `BuildError`, `BuildProblem`, and every
+  option enum (`UnknownHosts`, `ClientAuth`, ...), so fields and variants can be added. There are
   no public fields and no struct literals: a value is made by a builder or a constructor.
 - **Traits grow with default methods:** `Cache`, `SessionStore` and `HostResolver` get a new method
   only with a default implementation.

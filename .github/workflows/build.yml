@@ -46,6 +46,31 @@ jobs:
           cargo doc --all-features --no-deps
           cargo doc --no-deps
 
+  # Compares the public API with the last release on crates.io. A breaking change in a release
+  # that is not a major one fails the check, which keeps the compatibility rules of
+  # docs/design/oidc-auth-builder.md.
+  semver:
+    name: semver
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Check the public API
+        uses: obi1kenobi/cargo-semver-checks-action@ca1782ea2c032f531b2c3fc696c447fa4962536d # v2.10
+        with:
+          feature-group: all-features
+
   # Measures test coverage and uploads it to Codecov. The Codecov token is read from the
   # repository secret CODECOV_TOKEN. Doctests are not part of the report.
   coverage:
