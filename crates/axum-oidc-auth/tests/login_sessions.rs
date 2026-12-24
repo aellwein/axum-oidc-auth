@@ -10,6 +10,8 @@
 )]
 
 mod common;
+#[path = "common/setup.rs"]
+mod setup;
 
 use std::{
     convert::Infallible,
@@ -28,14 +30,16 @@ use axum_core::{
     extract::{FromRequestParts, Request},
     response::{IntoResponse, Response},
 };
+use axum_oidc_auth::builder::LoginService;
 use axum_oidc_auth::login::{
-    InMemorySessionStore, LoginConfig, NewSession, OidcLoginLayer, OidcLoginService,
-    ReplaceOutcome, Session, SessionStore, StoreError, StoreFuture, StoredSession,
+    InMemorySessionStore, NewSession, ReplaceOutcome, Session, SessionStore, StoreError,
+    StoreFuture, StoredSession,
 };
 use common::{AtHash, CLIENT_ID, CODE, Idp};
 use http::{Method, StatusCode, header};
 use http_body_util::BodyExt;
 use serde::{Deserialize, Serialize};
+use setup::Setup;
 use sha2::{Digest, Sha256};
 use tower::{Layer, Service};
 
@@ -91,25 +95,19 @@ impl Service<Request> for App {
     }
 }
 
-type Svc = OidcLoginService<App, User>;
+type Svc = LoginService<App, User>;
 
-fn config_for(idp: &Idp) -> LoginConfig {
-    LoginConfig::new(
-        &idp.base,
-        CLIENT_ID,
-        "http://127.0.0.1:3000/auth/callback",
-        SECRET,
-    )
-    .unwrap()
-    .with_client_secret(CLIENT_SECRET)
+fn config_for(idp: &Idp) -> Setup {
+    Setup::new(&idp.base, "http://127.0.0.1:3000/auth/callback", SECRET)
+        .with_client_secret(CLIENT_SECRET)
 }
 
-fn store_config(idp: &Idp, store: &Arc<InMemorySessionStore>) -> LoginConfig {
+fn store_config(idp: &Idp, store: &Arc<InMemorySessionStore>) -> Setup {
     config_for(idp).with_session_store(store.clone())
 }
 
-fn service(config: LoginConfig) -> Svc {
-    OidcLoginLayer::<User>::new(config).layer(App)
+fn service(config: Setup) -> Svc {
+    config.layer::<User>().layer(App)
 }
 
 async fn get(svc: &mut Svc, uri: &str, cookies: &[&str]) -> Response {
@@ -758,7 +756,7 @@ async fn a_store_that_fails_to_load_means_no_session() {
 }
 
 #[tokio::test]
-async fn a_record_that_cannot_be_opened_is_no_session_and_is_deleted() {
+async fn a_record_that_cannot_be_opened_is_no_session_and_is_left_to_its_owner() {
     let idp = Idp::start();
     let deletes = Arc::new(AtomicUsize::new(0));
     let mut svc =
@@ -767,7 +765,9 @@ async fn a_record_that_cannot_be_opened_is_no_session_and_is_deleted() {
     let response = get(&mut svc, "/me", &["oidc-session=anything"]).await;
 
     assert!(is_redirect_to_login(&response));
-    assert_eq!(deletes.load(Ordering::SeqCst), 1);
+    // It may be the record of another host that shares the store, so it is not deleted. It
+    // expires with its session.
+    assert_eq!(deletes.load(Ordering::SeqCst), 0);
 }
 
 // ---- revoking the tokens at logout ---------------------------------------------------------
@@ -850,14 +850,8 @@ async fn a_client_that_sends_its_secret_in_the_form_does_so_for_the_revocation_t
 async fn a_public_client_names_itself_without_a_secret() {
     let idp = idp_with_refresh_token();
     let store = Arc::new(InMemorySessionStore::new());
-    let config = LoginConfig::new(
-        &idp.base,
-        CLIENT_ID,
-        "http://127.0.0.1:3000/auth/callback",
-        SECRET,
-    )
-    .unwrap()
-    .with_session_store(store.clone());
+    let config = Setup::new(&idp.base, "http://127.0.0.1:3000/auth/callback", SECRET)
+        .with_session_store(store.clone());
     let mut svc = service(config);
     let cookie = session_cookie(&mut svc, &idp).await;
 
