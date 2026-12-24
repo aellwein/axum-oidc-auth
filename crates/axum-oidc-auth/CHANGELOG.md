@@ -2,7 +2,7 @@
 
 All notable changes to axum-oidc-auth are listed here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/). While the version is below 1.0, a minor release can contain breaking changes. They are marked and explained.
 
-## Unreleased
+## 2.0.0 - 2026-12-24
 
 ### Added
 
