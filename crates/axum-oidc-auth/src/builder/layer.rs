@@ -6,24 +6,29 @@ use axum_core::{extract::Request, response::Response};
 use serde::de::DeserializeOwned;
 use tower::{BoxError, Layer, Service};
 
-use super::host::SharedSettings;
+use super::{
+    dispatch::{Dispatch, Dispatcher, unknown_host_response},
+    host::SharedSettings,
+};
 use crate::{cache::Cache, layer::authenticate};
 
 /// A layer that validates bearer tokens and gives the claims of type `T` to the handlers. Make it
 /// with [`OidcAuth::bearer_layer`](super::OidcAuth::bearer_layer).
 ///
 /// It does the same as [`OidcAuthenticationLayer`](crate::OidcAuthenticationLayer), with the
-/// configuration of the builder.
+/// configuration of the builder. With several hosts, the host of the request chooses the
+/// configuration: its provider and its audience. A request for a host that has none gets the
+/// answer that [`UnknownHosts`](super::UnknownHosts) says.
 pub struct BearerLayer<T> {
-    settings: SharedSettings,
+    hosts: Arc<Dispatcher<SharedSettings>>,
     cache: Arc<dyn Cache>,
     _claims: PhantomData<fn() -> T>,
 }
 
 impl<T> BearerLayer<T> {
-    pub(crate) fn new(settings: SharedSettings, cache: Arc<dyn Cache>) -> Self {
+    pub(crate) fn new(hosts: Arc<Dispatcher<SharedSettings>>, cache: Arc<dyn Cache>) -> Self {
         Self {
-            settings,
+            hosts,
             cache,
             _claims: PhantomData,
         }
@@ -32,7 +37,7 @@ impl<T> BearerLayer<T> {
 
 impl<T> Clone for BearerLayer<T> {
     fn clone(&self) -> Self {
-        Self::new(self.settings.clone(), Arc::clone(&self.cache))
+        Self::new(Arc::clone(&self.hosts), Arc::clone(&self.cache))
     }
 }
 
@@ -87,11 +92,20 @@ where
     }
 
     fn call(&mut self, req: Request) -> Self::Future {
-        Box::pin(authenticate::<S, SharedSettings, T>(
-            self.inner.clone(),
-            req,
-            Arc::clone(&self.layer.cache),
-            self.layer.settings.clone(),
-        ))
+        let inner = self.inner.clone();
+        match self.layer.hosts.dispatch(&req) {
+            Dispatch::Host(settings) => Box::pin(authenticate::<S, SharedSettings, T>(
+                inner,
+                req,
+                Arc::clone(&self.layer.cache),
+                settings.clone(),
+            )),
+            // A health probe for an unknown host: no claims, and only the paths that were listed.
+            Dispatch::Open => {
+                let mut inner = inner;
+                Box::pin(async move { inner.call(req).await })
+            }
+            Dispatch::Refused => Box::pin(async { Ok(unknown_host_response()) }),
+        }
     }
 }

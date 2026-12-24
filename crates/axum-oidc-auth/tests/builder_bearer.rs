@@ -401,21 +401,24 @@ fn a_host_that_is_configured_twice_is_refused() {
 }
 
 #[test]
-fn several_hosts_are_not_supported_yet() {
-    let other = Host::builder("other.example")
-        .provider("https://idp.example")
-        .bearer(|b| b.audience("api"));
-    let first = Host::builder("api.example")
-        .provider("https://idp.example")
-        .bearer(|b| b.audience("api"));
+fn several_hosts_need_a_decision_about_unknown_hosts() {
+    let host = |name: &str| {
+        Host::builder(name)
+            .provider("https://idp.example")
+            .bearer(|b| b.audience("api"))
+    };
 
     let error = OidcAuth::builder()
-        .host(first)
-        .host(other)
+        .host(host("api.example"))
+        .host(host("other.example"))
         .build()
         .unwrap_err();
 
-    assert_eq!(problems(&error), [(None, "host".to_string())]);
+    assert_eq!(problems(&error), [(None, "unknown_hosts".to_string())]);
+    assert!(
+        error.to_string().contains("UnknownHosts::reject()"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -436,7 +439,7 @@ fn a_problem_in_one_host_does_not_hide_the_problems_in_another() {
         [
             field("other.example", "provider"),
             field("other.example", "bearer.audience"),
-            (None, "host".to_string()),
+            (None, "unknown_hosts".to_string()),
         ]
     );
 }
@@ -471,6 +474,7 @@ fn a_host_name_is_not_a_url() {
         "app.example?x=1",
         "app.example#x",
         "app.example\\path",
+        "app.example,other.example",
         "app example",
         "app.example:99999",
         "app.example:port",

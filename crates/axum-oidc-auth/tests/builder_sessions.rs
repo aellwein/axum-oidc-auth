@@ -19,9 +19,9 @@ use axum_core::{
     response::{IntoResponse, Response},
 };
 use axum_oidc_auth::{
-    BuildError, Host, HostBuilder, OidcAuth,
-    builder::{LoginBuilder, StoredSessionBuilder},
-    login::{InMemorySessionStore, OidcLoginService, Session, SessionStore},
+    BuildError, Host, HostBuilder, OidcAuth, UnknownHosts,
+    builder::{LoginBuilder, LoginService, StoredSessionBuilder},
+    login::{InMemorySessionStore, Session, SessionStore},
 };
 use common::{CLIENT_ID, CODE, Idp};
 use http::{Method, StatusCode, header};
@@ -67,7 +67,7 @@ impl Service<Request> for App {
     }
 }
 
-type Svc = OidcLoginService<App, User>;
+type Svc = LoginService<App, User>;
 
 // ---- building -------------------------------------------------------------------------------
 
@@ -364,4 +364,133 @@ fn zero_is_a_valid_refresh_leeway() {
         .login(|l| good(l).session_store(store, |s| s.refresh_leeway(Duration::ZERO)));
 
     assert!(OidcAuth::builder().host(host).build().is_ok());
+}
+
+// ---- two hosts that share a store -------------------------------------------------------------
+
+const HOST_B: &str = "localhost:3000";
+const EVENT: &str = "http://schemas.openid.net/event/backchannel-logout";
+
+/// Two hosts at the same provider with the same client and the same secret, and one store for
+/// both: the worst case for keeping them apart.
+fn shared_store_service(idp: &Idp, store: &Arc<InMemorySessionStore>) -> Svc {
+    let host = |name: &str| {
+        let store: Arc<dyn SessionStore> = store.clone();
+        let redirect = format!("http://{name}/auth/callback");
+        Host::builder(name).provider(idp.base.as_str()).login(|l| {
+            l.confidential_client(CLIENT_ID, CLIENT_SECRET)
+                .redirect_uri(redirect)
+                .session_secret(SECRET)
+                .session_store(store, |s| s)
+        })
+    };
+    OidcAuth::builder()
+        .host(host(HOST))
+        .host(host(HOST_B))
+        .unknown_hosts(UnknownHosts::reject())
+        .build()
+        .unwrap()
+        .login_layer::<User>()
+        .unwrap()
+        .layer(App)
+}
+
+async fn get_on(svc: &mut Svc, host: &str, uri: &str, cookies: &[&str]) -> Response {
+    let mut request = Request::builder()
+        .method(Method::GET)
+        .uri(uri)
+        .header(header::HOST, host);
+    if !cookies.is_empty() {
+        request = request.header(header::COOKIE, cookies.join("; "));
+    }
+    svc.call(request.body(Body::empty()).unwrap())
+        .await
+        .unwrap()
+}
+
+async fn log_in_on(svc: &mut Svc, idp: &Idp, host: &str) -> String {
+    let start = get_on(svc, host, "/auth", &[]).await;
+    let target = start.headers()[header::LOCATION]
+        .to_str()
+        .unwrap()
+        .to_string();
+    {
+        let mut state = idp.state.lock().unwrap();
+        state.nonce = param(&target, "nonce");
+        state.challenge = param(&target, "code_challenge");
+        state.sid = Some("sid-1".to_string());
+    }
+    let login = cookie_pair(&start, "oidc-login").unwrap();
+    let callback = format!(
+        "/auth/callback?code={CODE}&state={}",
+        param(&target, "state")
+    );
+    let done = get_on(svc, host, &callback, &[&login]).await;
+    cookie_pair(&done, "oidc-session").expect("session cookie")
+}
+
+async fn alive_on(svc: &mut Svc, host: &str, cookie: &str) -> bool {
+    get_on(svc, host, "/me", &[cookie]).await.status() == StatusCode::OK
+}
+
+#[tokio::test]
+async fn a_stored_session_of_one_host_is_no_use_on_another_with_the_same_store_and_secret() {
+    let idp = Idp::start();
+    let store = new_store();
+    let mut svc = shared_store_service(&idp, &store);
+    let cookie = log_in_on(&mut svc, &idp, HOST).await;
+    assert!(alive_on(&mut svc, HOST, &cookie).await);
+
+    // The record is in the store, and the other host cannot open it.
+    let (key, _) = cookie.split_once('=').unwrap();
+    assert!(!key.is_empty());
+    assert!(!alive_on(&mut svc, HOST_B, &cookie).await);
+    assert!(
+        alive_on(&mut svc, HOST, &cookie).await,
+        "the first host still has it"
+    );
+}
+
+#[tokio::test]
+async fn a_back_channel_logout_ends_the_sessions_of_the_host_that_it_was_sent_to_and_no_other() {
+    let idp = Idp::start();
+    let store = new_store();
+    let mut svc = shared_store_service(&idp, &store);
+    let on_a = log_in_on(&mut svc, &idp, HOST).await;
+    let on_b = log_in_on(&mut svc, &idp, HOST_B).await;
+    let post = |host: &'static str| {
+        let token = idp.sign(&serde_json::json!({
+            "iss": idp.base,
+            "aud": CLIENT_ID,
+            "iat": common::now(),
+            "exp": common::now() + 120,
+            "jti": format!("jti-{host}"),
+            "sub": "user-1",
+            "sid": "sid-1",
+            "events": { EVENT: {} },
+        }));
+        Request::builder()
+            .method(Method::POST)
+            .uri("/auth/backchannel-logout")
+            .header(header::HOST, host)
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from(format!("logout_token={token}")))
+            .unwrap()
+    };
+
+    let answer = svc.call(post(HOST_B)).await.unwrap();
+
+    assert_eq!(answer.status(), StatusCode::OK);
+    assert!(
+        !alive_on(&mut svc, HOST_B, &on_b).await,
+        "the host that was told"
+    );
+    assert!(
+        alive_on(&mut svc, HOST, &on_a).await,
+        "the other host is not touched"
+    );
+
+    let answer = svc.call(post(HOST)).await.unwrap();
+    assert_eq!(answer.status(), StatusCode::OK);
+    assert!(!alive_on(&mut svc, HOST, &on_a).await);
 }

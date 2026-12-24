@@ -113,7 +113,7 @@ fn check_host_name(text: &str) -> Result<String, ValueError> {
             "{text:?} is not a host name with an optional port, such as app.example or localhost:3000"
         ))
     };
-    if text.is_empty() || text.contains(['/', '\\', '?', '#', '@', ' ']) {
+    if text.is_empty() || text.contains(['/', '\\', '?', '#', '@', ' ', ',']) {
         return Err(refused());
     }
     let url = reqwest::Url::parse(&format!("https://{text}")).map_err(|_| refused())?;

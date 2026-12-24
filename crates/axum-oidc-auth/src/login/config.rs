@@ -438,6 +438,24 @@ impl LoginConfig {
         self
     }
 
+    /// Derives the keys of the cookies and the sessions from `secret` for `namespace`, for the
+    /// builder. What is sealed in one namespace cannot be opened in another, also with the same
+    /// secret, so the hosts of one application cannot use each other's sessions.
+    pub(crate) fn with_key_namespace(
+        mut self,
+        secret: &[u8],
+        namespace: &str,
+    ) -> Result<Self, OidcError> {
+        self.key =
+            SealingKey::from_secret_in(secret, namespace).map_err(OidcError::ConfigurationError)?;
+        Ok(self)
+    }
+
+    /// The redirect URI that was configured.
+    pub(crate) fn redirect_uri(&self) -> &str {
+        &self.redirect_uri
+    }
+
     /// Sets the cache lifetimes of the provider's keys and configuration, for the builder. `None`
     /// keeps the default.
     pub(crate) fn with_provider_cache(
