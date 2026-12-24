@@ -57,18 +57,15 @@ pub(crate) fn extract_token_ttl(token: &str) -> Duration {
     claims
         .get("exp")
         .and_then(serde_json::Value::as_u64)
-        .map_or_else(
-            || DEFAULT_TOKEN_TTL,
-            |exp| {
-                let now = SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_secs();
+        .map_or(DEFAULT_TOKEN_TTL, |exp| {
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs();
 
-                // A token that already expired gets zero.
-                Duration::from_secs(exp.saturating_sub(now))
-            },
-        )
+            // A token that already expired gets zero.
+            Duration::from_secs(exp.saturating_sub(now))
+        })
 }
 
 #[cfg(test)]
