@@ -171,6 +171,31 @@ The builder has to serve every combination that exists today, and the ones that 
 - planned: opaque token introspection, sender-constrained tokens, other client authentication
   methods, a configuration that is loaded at runtime.
 
+## Compatibility rules
+
+The builder exists so that the API can grow. From 2.0.0 on, a new capability is a minor release if
+it follows these rules, and a review rejects a change that does not:
+
+- **New options are methods.** A new setter on `HostBuilder`, `LoginBuilder`, `BearerBuilder` or
+  `SessionBuilder`, or a new sub-builder on `HostBuilder`, is additive. The closures
+  `FnOnce(X) -> X` keep working, because `X` only gains methods.
+- **A new option has a default** that keeps the behavior of the release before. It is either off, or
+  it has the value that was hard-coded before. A new option that `build()` requires is a breaking
+  change.
+- **A changed default is a breaking change,** also if the code still compiles.
+- **Public types are `#[non_exhaustive]`:** `HostSettings`, every error and option enum
+  (`BuildError`, `UnknownHosts`, `ClientAuth`, ...), so fields and variants can be added. There are
+  no public fields and no struct literals: a value is made by a builder or a constructor.
+- **Traits grow with default methods:** `Cache`, `SessionStore` and `HostResolver` get a new method
+  only with a default implementation.
+- **Required values are checked at runtime in `build()`,** not by typestate. A new required step
+  would change the type of the builder and break every chain, so typestate is used only where an
+  impossible state is removed for good, such as the session options that exist only with a store.
+- **Features only add.** A cargo feature never changes what another feature does.
+
+`cargo-semver-checks` runs in CI and compares the public API with the last release, so a breaking
+change in a minor release fails the build. It comes with step 1 of the plan.
+
 ## Migration from 1.x
 
 2.0.0 removes `AuthenticationConfigProvider` as the way to configure the layers, `LoginConfig` and the
@@ -182,7 +207,7 @@ form. 1.x gets fixes only. Types that are not about configuration (`Claims`, `Se
 ## Plan
 
 1. The core: newtypes, `BuildError`, the provider settings, `Host` and `OidcAuth` with the bearer
-   layer. Tests for every refusal in `build()`, and a compile-fail test for what must not compile.
+   layer, and `cargo-semver-checks` in CI. Tests for every refusal in `build()`, and a compile-fail test for what must not compile.
 2. Login and sessions on the builder, with the sub-builders for the client, the paths and the session.
 3. Host dispatch, `UnknownHosts`, `HostResolver`, and the per-host isolation tests.
 4. Documentation, the migration table, the examples, and the release of 2.0.0.
