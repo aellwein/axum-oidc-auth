@@ -1,62 +1,43 @@
 # Bearer token validation
 
-`OidcAuthenticationLayer` validates the JWT in the `Authorization: Bearer` header of every request
-against the keys of your OpenID Connect provider and hands the claims to your handlers. For a web
-application whose users log in with a browser, see [Browser login](login.md) instead.
+The bearer layer validates the JWT in the `Authorization: Bearer` header of every request against
+the keys of your OpenID Connect provider and hands the claims to your handlers. For a web
+application whose users log in with a browser, see [Browser login](login.md) instead. Both are
+configured with [the builder](builder.md).
 
 ## Basic Usage
 
 ```rust
 use axum::{routing::get, Router};
-use axum_oidc_auth::{OidcAuthenticationLayer, AuthenticationConfigProvider, Claims};
-use std::time::Duration;
-
-#[derive(Clone)]
-struct AppConfig {
-    oidc_provider_url: String,
-}
-
-impl AuthenticationConfigProvider for AppConfig {
-    fn get_provider_url(&self) -> String {
-        self.oidc_provider_url.clone()
-    }
-    
-    fn get_openid_configuration_url(&self) -> Option<String> {
-        None // Uses /.well-known/openid-configuration
-    }
-    
-    // Optional: customize cache TTL
-    fn get_jwks_cache_ttl(&self) -> Duration {
-        Duration::from_secs(3600) // 1 hour
-    }
-
-    fn get_expected_audience(&self) -> Option<Vec<String>> {
-        Some(vec!["my-api".to_string()])
-    }
-}
+use axum_oidc_auth::{Claims, Host, OidcAuth};
 
 async fn protected_handler(claims: Claims) -> String {
     format!("Hello, user {}!", claims.sub)
 }
 
 #[tokio::main]
-async fn main() {
-    let config = AppConfig {
-        oidc_provider_url: "https://your-oidc-provider.com".to_string(),
-    };
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let auth = OidcAuth::builder()
+        .host(
+            Host::builder("api.example")
+                .provider("https://your-oidc-provider.com")
+                .bearer(|b| b.audience("my-api")),
+        )
+        .build()?;
 
     let app = Router::new()
         .route("/protected", get(protected_handler))
-        .layer(OidcAuthenticationLayer::<AppConfig, Claims>::new(config));
+        .layer(auth.bearer_layer::<Claims>()?);
 
-    let listener = tokio::net::TcpListener::bind("0.0.0.0:3000").await.unwrap();
-    axum::serve(listener, app).await.unwrap();
+    let listener = tokio::net::TcpListener::bind("0.0.0.0:3000").await?;
+    axum::serve(listener, app).await?;
+    Ok(())
 }
 ```
 
 ## Custom Claims
 
-Define your own claims structure:
+Define your own claims structure and ask the layer for it:
 
 ```rust
 use serde::{Deserialize, Serialize};
@@ -69,54 +50,53 @@ struct CustomClaims {
     exp: usize,
 }
 
-// Use with the layer
-let layer = OidcAuthenticationLayer::<AppConfig, CustomClaims>::new(config);
+// Use with the layer, and take `CustomClaims` as the extractor of a handler.
+let layer = auth.bearer_layer::<CustomClaims>()?;
 ```
 
 ## Configuration
 
 The issuer in the OIDC configuration document must equal the provider URL, as OIDC Discovery
 requires. A trailing slash is ignored. If your provider publishes another issuer, for example
-a tenant-specific one, return it from `get_expected_issuer`; the layer then uses it as is.
+a tenant-specific one, give it with `.expected_issuer(..)` on the host; the layer then uses it as is.
 
 The provider URL, the configuration URL, and the JWKS URI must use HTTPS. Cleartext HTTP is
 accepted only for loopback hosts (`localhost`, `127.0.0.0/8`, `::1`), for local development.
+`build()` refuses a cleartext provider, so the mistake shows when the server starts.
 
 ### Audience (required)
 
-Return the audience your tokens are issued for from `get_expected_audience`. A token is
-accepted only if its `aud` claim names one of these values. Without it, a token that the
-issuer minted for another client or API, or an ID token, would pass.
+Name the audience your tokens are issued for with `bearer(|b| b.audience(..))`, and call it again
+for more values. A token is accepted only if its `aud` claim names one of them. Without it, a token
+that the issuer minted for another client or API, or an ID token, would pass.
 
-If no audience is configured, the layer rejects every request with a configuration error
-(500). To accept any audience on purpose, for example for an issuer that is dedicated to
-this service, return `true` from `allow_any_audience`.
+If no audience is configured, `build()` fails. To accept any audience on purpose, for example for
+an issuer that is dedicated to this service, call `allow_any_audience()` instead.
 
-### Environment-Based Configuration
+### Discovery and cache lifetimes
 
 ```rust
-#[derive(Clone)]
-struct EnvConfig;
+use std::time::Duration;
 
-impl AuthenticationConfigProvider for EnvConfig {
-    fn get_provider_url(&self) -> String {
-        std::env::var("OIDC_PROVIDER_URL")
-            .expect("OIDC_PROVIDER_URL must be set")
-    }
-    
-    fn get_openid_configuration_url(&self) -> Option<String> {
-        std::env::var("OIDC_CONFIG_URL").ok()
-    }
-    
-    fn get_jwks_cache_ttl(&self) -> Duration {
-        Duration::from_secs(
-            std::env::var("JWKS_CACHE_TTL")
-                .unwrap_or_else(|_| "3600".to_string())
-                .parse()
-                .unwrap_or(3600)
-        )
-    }
-}
+Host::builder("api.example")
+    .provider("https://your-oidc-provider.com")
+    // Where the configuration document is, if it is not under /.well-known.
+    .discovery_url("https://your-oidc-provider.com/custom/openid-configuration")
+    .jwks_cache_ttl(Duration::from_secs(3600))
+    .bearer(|b| b.audience("my-api"))
+```
+
+### Configuration from the environment
+
+Read the values yourself and hand them to the builder. A value that is missing or wrong is
+reported by `build()` with its host and setting, or by your own code before:
+
+```rust
+let provider = std::env::var("OIDC_PROVIDER_URL")?;
+
+let host = Host::builder("api.example")
+    .provider(provider)
+    .bearer(|b| b.audience(std::env::var("OIDC_AUDIENCE").unwrap_or_default()));
 ```
 
 See also [Caching](caching.md) for the cache lifetimes and [Providers](providers.md) for

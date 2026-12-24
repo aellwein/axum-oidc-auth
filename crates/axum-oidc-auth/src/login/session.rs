@@ -46,7 +46,12 @@ impl std::fmt::Debug for SessionTokens {
     }
 }
 
-/// Why a session has no usable access token.
+/// Why a session has no usable access token. Handlers get it from
+/// [`Session::access_token`].
+///
+/// `Expired` and `RefreshFailed` ask for different reactions: the first means that the user has
+/// to log in again, the second that the provider could not be reached and the next request may
+/// still work.
 #[cfg(feature = "sessions")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
@@ -91,7 +96,7 @@ impl<T> Session<T> {
     /// The access token of the session, for calls to an API on behalf of the user.
     ///
     /// Only a session that is kept in a store has one (see
-    /// [`LoginConfig::with_session_store`](super::LoginConfig::with_session_store)). The token is
+    /// [`LoginBuilder::session_store`](crate::builder::LoginBuilder::session_store)). The token is
     /// checked against its expiry every time, so a token that is returned is one that the provider
     /// has not expired yet, as far as the clock of this server can tell.
     ///
@@ -115,6 +120,9 @@ impl<T> Session<T> {
     }
 
     /// When the access token expires, in seconds since the Unix epoch, if the provider said.
+    ///
+    /// The layer refreshes the token before this time if the session has a refresh token, see
+    /// [`has_refresh_token`](Self::has_refresh_token).
     #[must_use]
     pub fn access_token_expires_at(&self) -> Option<u64> {
         self.tokens
@@ -123,6 +131,10 @@ impl<T> Session<T> {
     }
 
     /// Whether the session holds a refresh token. The token itself is never given to handlers.
+    ///
+    /// Without one, the access token cannot be renewed, and
+    /// [`access_token`](Self::access_token) returns [`AccessTokenError::Expired`] once it has
+    /// expired.
     #[must_use]
     pub fn has_refresh_token(&self) -> bool {
         self.tokens
@@ -151,7 +163,10 @@ pub(super) struct LoginContext<T> {
     pub login_url: String,
 }
 
-/// Why a handler cannot get a session.
+/// Why a handler cannot get a session. It is the rejection of the [`Session`] extractor, so a
+/// handler that takes `Session<T>` answers with it, and a browser is sent to the login.
+///
+/// Match on it with a wildcard arm, because it is `#[non_exhaustive]`.
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum LoginRejection {
@@ -162,8 +177,8 @@ pub enum LoginRejection {
         /// Whether the request is one a browser can repeat, which is a `GET` or a `HEAD`.
         redirect: bool,
     },
-    /// The [`OidcLoginLayer`](super::OidcLoginLayer) is not installed, or it was set up for
-    /// another claims type.
+    /// The [`LoginLayer`](crate::builder::LoginLayer) is not installed for this route, or it was set
+    /// up for another claims type.
     NotConfigured,
 }
 
@@ -226,7 +241,12 @@ where
     }
 }
 
-/// Extracts the session if there is one.
+/// Extracts the session if there is one, and `None` otherwise. It never rejects, so a handler can
+/// serve a page to visitors that are not logged in.
+///
+/// With [`LoginBuilder::require_login`](crate::builder::LoginBuilder::require_login) the layer
+/// sends a visitor without a session to the login before the handler runs, so the session is
+/// always there.
 #[derive(Debug, Clone)]
 pub struct OptionalSession<T>(pub Option<Session<T>>);
 

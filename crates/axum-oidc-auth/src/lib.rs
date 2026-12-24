@@ -1,68 +1,61 @@
-//! Axum OIDC Authentication Layer
+//! OpenID Connect for [Axum](https://github.com/tokio-rs/axum): bearer token validation for APIs and
+//! browser login with sessions for web applications.
 //!
-//! This crate provides a configurable OIDC (OpenID Connect) authentication layer for Axum applications.
-//! It supports JWT token validation with caching for improved performance and includes pluggable cache backends.
+//! One builder, [`OidcAuth::builder`], configures both. A [`Host`] has a configuration, and the
+//! configuration has an identity provider: a host can validate bearer tokens, log browsers in, or
+//! both, and one application can serve several hosts, each with its own provider, client, secrets
+//! and sessions. `build()` checks the whole configuration when the server starts and reports every
+//! problem at once. See the [`builder`] module.
 //!
 //! # Features
 //!
-//! - **Automatic Token Validation**: Validates JWT tokens against OIDC provider's JWKS
-//! - **Multi-tier Caching**: Caches OIDC configuration, individual JWK keys, and token validation results
-//! - **Type-safe Cache Keys**: Prevents mixing different cache key types
-//! - **Pluggable Cache Backends**: Implement custom cache strategies (Redis, database, etc.)
-//! - **Configurable TTL**: Control cache lifetimes for different data types
-//! - **Proper Error Handling**: Comprehensive error types with appropriate HTTP responses
-//! - **Browser login** (cargo feature `login`): authorization code flow with PKCE and encrypted
-//!   session cookies, see the `login` module
-//!
-//! # The builder
-//!
-//! [`OidcAuth::builder`] configures the bearer layer, the login and the sessions in one place, for
-//! one host or for several, and `build()` reports every problem in the configuration at once. See
-//! the [`builder`] module.
+//! - **Bearer token layer**: validates JWTs against the provider's keys, with issuer, audience,
+//!   `exp` and `nbf` checks, and caches what it can.
+//! - **Browser login** (cargo feature `login`): authorization code flow with PKCE, an encrypted
+//!   session cookie and logout, see the `login` module.
+//! - **Server-side sessions** (cargo feature `sessions`): the session lives in a store, so it can be
+//!   revoked, and handlers can use the access token.
+//! - **Pluggable cache**: a [`Cache`] trait, with an in-memory default.
+//! - **Typed errors**: every failure maps to the right HTTP response.
 //!
 //! # Cargo features
 //!
-//! | Feature | Default | What it adds                                                          |
-//! |---------|---------|-----------------------------------------------------------------------|
-//! | `login` | off     | The `login` module: `OidcLoginLayer`, `Session` and `LoginConfig`.    |
+//! | Feature             | Default | What it adds                                                               |
+//! |---------------------|---------|----------------------------------------------------------------------------|
+//! | `login`             | off     | The login layer, `login::Session` and the settings of a login.             |
+//! | `sessions`          | off     | Server-side sessions and the `login::SessionStore` trait. Implies `login`. |
+//! | `store-conformance` | off     | The checks that every session store has to pass, for store authors.        |
 //!
 //! # What a token has to satisfy
 //!
-//! The layer accepts a token only if all of this holds, and every check is on by default:
+//! The bearer layer accepts a token only if all of this holds, and every check is on by default:
 //!
 //! - the signature verifies with a key from the provider's JWKS, and the algorithm is an
 //!   asymmetric one (RSA, RSA-PSS, ECDSA or EdDSA),
-//! - the issuer is the provider's issuer, bound to the provider URL: it must be the provider
-//!   URL itself, unless [`AuthenticationConfigProvider::get_expected_issuer`] names another,
-//! - the audience is one that [`AuthenticationConfigProvider::get_expected_audience`] names,
+//! - the issuer is the provider's issuer, bound to the provider URL: it must be the provider URL
+//!   itself, unless [`HostBuilder::expected_issuer`] names another,
+//! - the audience is one that [`BearerBuilder::audience`] names,
 //! - `exp` has not passed and `nbf` has,
 //! - the provider is reached over HTTPS (loopback hosts excepted).
 //!
 //! # Quick Start
 //!
 //! ```rust
-//! use axum_oidc_auth::{OidcAuthenticationLayer, AuthenticationConfigProvider, Claims};
-//! use std::time::Duration;
+//! use axum_oidc_auth::{Claims, Host, OidcAuth};
 //!
-//! #[derive(Clone)]
-//! struct MyConfig;
+//! let auth = OidcAuth::builder()
+//!     .host(
+//!         Host::builder("api.example")
+//!             .provider("https://idp.example/realms/main")
+//!             // Required: tokens must be issued for this audience.
+//!             .bearer(|b| b.audience("my-api")),
+//!     )
+//!     .build()?;
 //!
-//! impl AuthenticationConfigProvider for MyConfig {
-//!     fn get_provider_url(&self) -> String {
-//!         "https://your-oidc-provider.com".to_string()
-//!     }
-//!     
-//!     fn get_openid_configuration_url(&self) -> Option<String> {
-//!         None // Uses default /.well-known/openid-configuration
-//!     }
-//!
-//!     // Required: tokens must be issued for this audience.
-//!     fn get_expected_audience(&self) -> Option<Vec<String>> {
-//!         Some(vec!["my-api".to_string()])
-//!     }
-//! }
-//!
-//! let layer = OidcAuthenticationLayer::<MyConfig, Claims>::new(MyConfig);
+//! // Add it to a router with `.layer(layer)`. Handlers take `Claims` as an extractor.
+//! let layer = auth.bearer_layer::<Claims>()?;
+//! # let _ = layer;
+//! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
 #![cfg_attr(test, allow(clippy::arithmetic_side_effects))]
@@ -76,11 +69,11 @@ use http::request::Parts;
 pub mod builder;
 pub mod cache;
 mod clock;
-pub mod config;
+mod config;
 pub mod error;
 mod fetch;
 mod jwks;
-pub mod layer;
+mod layer;
 #[cfg(feature = "login")]
 pub mod login;
 mod token;
@@ -92,9 +85,7 @@ pub use builder::{
     OidcAuth, OidcAuthBuilder, UnknownHosts,
 };
 pub use cache::{Cache, CacheFuture, InMemoryCache};
-pub use config::{AuthenticationConfigProvider, OidcConfiguration};
 pub use error::OidcError;
-pub use layer::{OidcAuthenticationLayer, OidcAuthenticationService};
 
 /// Default JWT claims structure.
 ///

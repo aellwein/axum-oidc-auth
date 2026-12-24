@@ -3,6 +3,19 @@
 use std::fmt;
 
 /// One problem of a configuration: which host and which setting it is about, and what is wrong.
+///
+/// ```
+/// use axum_oidc_auth::{Host, OidcAuth};
+///
+/// let error = OidcAuth::builder()
+///     .host(Host::builder("api.example").provider("https://idp.example").bearer(|b| b))
+///     .build()
+///     .unwrap_err();
+/// let problem = &error.problems()[0];
+/// assert_eq!(problem.host(), Some("api.example"));
+/// assert_eq!(problem.field(), "bearer.audience");
+/// assert!(!problem.message().is_empty());
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct BuildProblem {
@@ -49,7 +62,8 @@ pub struct BuildError {
 }
 
 impl BuildError {
-    /// The problems, in the order in which they were found. There is at least one.
+    /// The problems, in the order in which they were found. There is at least one. The
+    /// [`Display`](std::fmt::Display) of the error lists all of them, one per line.
     #[must_use]
     pub fn problems(&self) -> &[BuildProblem] {
         &self.problems

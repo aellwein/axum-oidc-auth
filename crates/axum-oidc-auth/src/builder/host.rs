@@ -81,7 +81,24 @@ impl HostBuilder {
         self.problems.push((field, error.message().to_string()));
     }
 
-    /// Sets the URL of the OpenID provider. Required.
+    /// Sets the URL of the OpenID provider, which is its issuer unless
+    /// [`expected_issuer`](Self::expected_issuer) says otherwise. Required.
+    ///
+    /// It takes a [`ProviderUrl`] or text that is checked the same way: it must use HTTPS (a
+    /// loopback host may use plain HTTP, for development) and have no credentials, query or
+    /// fragment. A value that is refused is reported by `build()` as the problem `provider`, not
+    /// here. The text is kept as it is written, because the issuer of the provider is compared with
+    /// it, so a trailing slash counts.
+    ///
+    /// ```
+    /// use axum_oidc_auth::{Host, OidcAuth};
+    ///
+    /// let error = OidcAuth::builder()
+    ///     .host(Host::builder("api.example").provider("http://idp.example").bearer(|b| b.audience("a")))
+    ///     .build()
+    ///     .unwrap_err();
+    /// assert_eq!(error.problems()[0].field(), "provider");
+    /// ```
     pub fn provider<U>(mut self, url: U) -> Self
     where
         U: TryInto<ProviderUrl>,
@@ -129,19 +146,30 @@ impl HostBuilder {
         self
     }
 
-    /// Sets how long a signing key stays in the cache. Defaults to 1 hour.
+    /// Sets how long a signing key of the provider stays in the cache. Defaults to 1 hour.
+    ///
+    /// A key that the provider has withdrawn is still used until its entry expires, so a shorter
+    /// time picks up a revocation of a key sooner and costs more requests to the provider. A key
+    /// that is not in the cache is downloaded at most once per
+    /// [`jwks_refresh_cooldown`](Self::jwks_refresh_cooldown).
     pub fn jwks_cache_ttl(mut self, ttl: Duration) -> Self {
         self.jwks_cache_ttl = Some(ttl);
         self
     }
 
-    /// Sets how long the provider's configuration stays in the cache. Defaults to 24 hours.
+    /// Sets how long the provider's configuration document (its endpoints and its issuer) stays in
+    /// the cache. Defaults to 24 hours. It changes rarely, so a long time is fine.
     pub fn config_cache_ttl(mut self, ttl: Duration) -> Self {
         self.config_cache_ttl = Some(ttl);
         self
     }
 
     /// Sets the shortest time between two downloads of the signing keys. Defaults to 1 minute.
+    ///
+    /// A token whose `kid` is not in the cache makes the layer download the keys. Anyone can send
+    /// such a token, so the layer downloads at most once per cooldown and refuses tokens with an
+    /// unknown `kid` in between. A provider that rotates its keys is picked up after at most one
+    /// cooldown.
     pub fn jwks_refresh_cooldown(mut self, cooldown: Duration) -> Self {
         self.jwks_refresh_cooldown = Some(cooldown);
         self

@@ -8,15 +8,18 @@ back-channel logout hold for all of them.
 let client = redis::Client::open("redis://valkey.internal:6379/0")?;
 let manager = redis::aio::ConnectionManager::new(client).await?;
 
-let config = LoginConfig::new(issuer, client_id, redirect_uri, secret)?
-    .with_session_store(Arc::new(RedisSessionStore::new(manager).with_prefix("my-app")));
+// In the login of the host: .session_store(Arc::new(store), |s| s)
+let store = RedisSessionStore::new(manager).with_prefix("my-app");
 ```
 
 `RedisCache` is the same for the cache of the layers (the OpenID configuration, the signing keys and
 validated tokens), so the instances fetch them once:
 
 ```rust
-let layer = OidcAuthenticationLayer::<_, Claims>::with_cache(config, Arc::new(RedisCache::new(manager)));
+let auth = OidcAuth::builder()
+    .cache(Arc::new(RedisCache::new(manager)))
+    .host(host)
+    .build()?;
 ```
 
 The documentation on [docs.rs](https://docs.rs/axum-oidc-auth-redis) says how the sessions are

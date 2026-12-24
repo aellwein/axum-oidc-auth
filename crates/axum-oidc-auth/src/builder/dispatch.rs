@@ -27,13 +27,32 @@ pub enum UnknownHosts {
 }
 
 impl UnknownHosts {
-    /// Rejects every request for an unknown host.
+    /// Rejects every request for an unknown host with `400 Bad Request`.
+    ///
+    /// ```
+    /// use axum_oidc_auth::UnknownHosts;
+    ///
+    /// let unknown = UnknownHosts::reject();
+    /// # let _ = unknown;
+    /// ```
     #[must_use]
     pub fn reject() -> Self {
         Self::Reject
     }
 
     /// Lets exactly these paths through for an unknown host, such as `/healthz`.
+    ///
+    /// Only `GET` and `HEAD` requests pass, the path must match exactly (no prefix, no trailing
+    /// slash), and the request reaches the application without a session or claims. Every other
+    /// request is answered with `400`. A path that does not start with `/`, or has a query or a
+    /// fragment, is refused by `build()` as `unknown_hosts`.
+    ///
+    /// ```
+    /// use axum_oidc_auth::UnknownHosts;
+    ///
+    /// let unknown = UnknownHosts::allow_paths(["/healthz", "/readyz"]);
+    /// # let _ = unknown;
+    /// ```
     #[must_use]
     pub fn allow_paths<I, S>(paths: I) -> Self
     where

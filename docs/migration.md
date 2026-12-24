@@ -1,6 +1,8 @@
 # Migrating from 1.x to 2.0
 
-2.0 replaces the 1.x constructors with one builder. The builder checks the whole configuration when
+2.0 replaces the 1.x constructors with one builder, and removes them: `OidcAuthenticationLayer`,
+`OidcAuthenticationService`, `AuthenticationConfigProvider`, `OidcLoginLayer`, `OidcLoginService`,
+`LoginConfig` and `OidcConfiguration` are no longer public. The builder checks the whole configuration when
 the server starts, reports every problem at once, and serves several hosts from one application.
 This page maps each 1.x call to its place in the builder. For the concepts, see
 [The builder](builder.md).
@@ -36,9 +38,9 @@ because the keys of the builder are derived from the host as well (see
 | `get_jwks_cache_ttl`                            | `Host::jwks_cache_ttl(ttl)`                           |
 | `get_config_cache_ttl`                          | `Host::config_cache_ttl(ttl)`                         |
 | `get_jwks_refresh_cooldown`                     | `Host::jwks_refresh_cooldown(cooldown)`               |
-| `get_token_cache_max_ttl`                       | `bearer(|b| b.token_cache_max_ttl(ttl))`              |
-| `get_expected_audience`                         | `bearer(|b| b.audience(a))`, once per audience        |
-| `allow_any_audience`                            | `bearer(|b| b.allow_any_audience())`                  |
+| `get_token_cache_max_ttl`                       | `bearer(\|b\| b.token_cache_max_ttl(ttl))`            |
+| `get_expected_audience`                         | `bearer(\|b\| b.audience(a))`, once per audience      |
+| `allow_any_audience`                            | `bearer(\|b\| b.allow_any_audience())`                |
 
 ## Browser login
 
@@ -49,7 +51,7 @@ session store has are on the builder that `session_store` hands to its closure.
 |---------------------------------------------|------------------------------------------------------|
 | `OidcLoginLayer::new(config)`               | `OidcAuth::builder()...build()?.login_layer::<T>()?` |
 | `OidcLoginLayer::with_cache(config, cache)` | `OidcAuth::builder().cache(cache)`                   |
-| `LoginConfig::new(issuer, id, uri, secret)` | `Host::provider(issuer)` and `login(|l| ..)` below   |
+| `LoginConfig::new(issuer, id, uri, secret)` | `Host::provider(issuer)` and `login(\|l\| ..)` below |
 | `id`, `with_client_secret(s)`               | `l.confidential_client(id, s)`                       |
 | `id` without a secret                       | `l.public_client(id)`                                |
 | `redirect_uri`                              | `l.redirect_uri(uri)`                                |
@@ -65,8 +67,8 @@ session store has are on the builder that `session_store` hands to its closure.
 | `with_userinfo`                             | `l.userinfo(bool)`                                   |
 | `with_expected_issuer`                      | `Host::expected_issuer(issuer)`                      |
 | `with_openid_configuration_url`             | `Host::discovery_url(url)`                           |
-| `with_session_max_age` (cookie)             | `l.session(|s| s.max_age(d))`                        |
-| `with_session_store(store)`                 | `l.session_store(store, |s| ..)`                     |
+| `with_session_max_age` (cookie)             | `l.session(\|s\| s.max_age(d))`                      |
+| `with_session_store(store)`                 | `l.session_store(store, \|s\| ..)`                   |
 | `with_session_max_age` (store)              | `s.max_age(d)` in `session_store`                    |
 | `with_session_idle_timeout`                 | `s.idle_timeout(d)` in `session_store`               |
 | `with_refresh_leeway`                       | `s.refresh_leeway(d)` in `session_store`             |

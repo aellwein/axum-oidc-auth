@@ -168,6 +168,24 @@ impl LoginBuilder {
     }
 
     /// Sets the scopes to request. `openid` is always requested. Defaults to `openid profile email`.
+    ///
+    /// A scope must not be empty or contain whitespace, which `build()` reports as `login.scopes`.
+    /// A refresh token usually needs a scope of its own, such as `offline_access` (Keycloak, Auth0,
+    /// Okta, Entra ID), see the page on browser login in the documentation.
+    ///
+    /// ```
+    /// use axum_oidc_auth::{Host, OidcAuth};
+    ///
+    /// let host = Host::builder("app.example")
+    ///     .provider("https://idp.example")
+    ///     .login(|l| {
+    ///         l.public_client("my-client")
+    ///             .redirect_uri("https://app.example/auth/callback")
+    ///             .session_secret("0123456789abcdef0123456789abcdef")
+    ///             .scopes(["openid", "profile", "offline_access"])
+    ///     });
+    /// assert!(OidcAuth::builder().host(host).build().is_ok());
+    /// ```
     pub fn scopes<I, S>(mut self, scopes: I) -> Self
     where
         I: IntoIterator<Item = S>,
@@ -210,6 +228,12 @@ impl LoginBuilder {
     }
 
     /// Sets the path that starts a login. Defaults to `/auth`.
+    ///
+    /// It takes `?return_to=<path>`, where the browser lands after the login, and only a path of
+    /// this site is accepted. The paths of the login, the logout, the callback of the redirect URI
+    /// and the back-channel logout must differ, and each must start with `/` and have no query or
+    /// fragment. `build()` reports a path that is not valid under the name of the setting
+    /// (`login.login_path`) and a clash as `login.paths`.
     pub fn login_path(mut self, path: impl Into<String>) -> Self {
         self.login_path = Some(path.into());
         self
@@ -236,6 +260,9 @@ impl LoginBuilder {
     }
 
     /// Sets whether the cookies are `Secure`. Defaults to whether the redirect URI uses HTTPS.
+    ///
+    /// A `Secure` cookie also gets the `__Host-` prefix, which ties it to this host and path. Switch
+    /// it off only for development behind a proxy that ends TLS and passes plain HTTP on.
     pub fn secure_cookies(mut self, secure: bool) -> Self {
         self.secure_cookies = Some(secure);
         self
@@ -249,13 +276,20 @@ impl LoginBuilder {
     }
 
     /// Sets whether the claims are completed from the userinfo endpoint. Off by default.
+    ///
+    /// Many providers keep the profile, the groups or the email out of the ID token. With this on,
+    /// the login asks the `userinfo_endpoint` with the access token and merges the answer into the
+    /// claims before they are read as your claims type. Claims that describe the token or the
+    /// authentication (`iss`, `aud`, `exp`, `sub` and the like) are not replaced, and the `sub` of
+    /// the answer must be the one of the ID token. A login is refused if the endpoint cannot be
+    /// used, because the claims would be incomplete.
     pub fn userinfo(mut self, userinfo: bool) -> Self {
         self.userinfo = Some(userinfo);
         self
     }
 
     /// Keeps the session in the cookie, which is the default. Use it to set the session's lifetime.
-    /// Calling this and [`session_store`](Self::session_store) is an error.
+    /// Calling this and `session_store` (feature `sessions`) is an error.
     pub fn session(mut self, settings: impl FnOnce(SessionBuilder) -> SessionBuilder) -> Self {
         self.session = Some(settings(SessionBuilder::empty()));
         self
@@ -587,6 +621,9 @@ impl SessionBuilder {
 
     /// Sets how long a login lasts before the user has to log in again. Defaults to 30 minutes.
     /// The cookie carries the session, so it cannot be revoked before it ends: keep this short.
+    ///
+    /// A duration of zero is refused by `build()` as `login.session.max_age`. The session is
+    /// renewed only by a new login.
     pub fn max_age(mut self, max_age: Duration) -> Self {
         self.max_age = Some(max_age);
         self
@@ -619,18 +656,28 @@ impl StoredSessionBuilder {
     }
 
     /// Sets the absolute lifetime of a session, whatever else happens to it. Defaults to 6 hours.
+    ///
+    /// A refresh of the tokens never extends a session past this limit. A duration of zero is
+    /// refused by `build()`.
     pub fn max_age(mut self, max_age: Duration) -> Self {
         self.max_age = Some(max_age);
         self
     }
 
     /// Sets how long a session may go unused before it ends. Defaults to 30 minutes.
+    ///
+    /// A request with the session cookie counts as use. The idle timeout and
+    /// [`max_age`](Self::max_age) both apply, and whichever comes first ends the session.
     pub fn idle_timeout(mut self, timeout: Duration) -> Self {
         self.idle_timeout = Some(timeout);
         self
     }
 
     /// Sets how long before its expiry an access token is refreshed. Defaults to 30 seconds.
+    ///
+    /// The first request that comes in within this time of the expiry refreshes the token, before
+    /// the handler runs. It needs a refresh token, which the provider issues if the scopes ask for
+    /// it. Zero refreshes only when the token has expired.
     pub fn refresh_leeway(mut self, leeway: Duration) -> Self {
         self.refresh_leeway = Some(leeway);
         self

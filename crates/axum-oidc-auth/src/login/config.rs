@@ -132,26 +132,6 @@ impl LoginConfig {
     /// # Errors
     /// Returns [`OidcError::ConfigurationError`] if the redirect URI is not a valid HTTPS (or
     /// loopback HTTP) URL or if the secret is too short.
-    ///
-    /// # Example
-    ///
-    /// ```
-    /// use axum_oidc_auth::login::LoginConfig;
-    ///
-    /// let config = LoginConfig::new(
-    ///     "https://idp.example/realms/main",
-    ///     "my-client",
-    ///     "https://app.example/auth/callback",
-    ///     // At least 32 random bytes, read from a secret store in a real application.
-    ///     "0123456789abcdef0123456789abcdef",
-    /// )
-    /// .unwrap()
-    /// .with_require_login(true);
-    ///
-    /// // A cleartext redirect URI is refused, except on loopback hosts.
-    /// assert!(LoginConfig::new("https://idp.example", "c", "http://app.example/cb", "0123456789abcdef0123456789abcdef").is_err());
-    /// # let _ = config;
-    /// ```
     pub fn new(
         provider_url: impl Into<String>,
         client_id: impl Into<String>,

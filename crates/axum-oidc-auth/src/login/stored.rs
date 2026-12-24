@@ -222,8 +222,7 @@ pub(super) async fn create(
 }
 
 /// Loads the record stored under `key`, and the stored session it came from. A record that cannot
-/// be opened, or whose session is over, is deleted and counts as no session. The exception is a
-/// record that cannot be opened with the keys of a host of the builder: it is only ignored.
+/// be opened counts as no session and is left alone, and one whose session is over is deleted.
 pub(super) async fn reload(
     config: &LoginConfig,
     store: &dyn SessionStore,
@@ -231,14 +230,9 @@ pub(super) async fn reload(
 ) -> Option<(StoredSession, SessionRecord)> {
     // A store that fails means that there is no session, the user is sent to log in.
     let stored = store.load(key).await.ok()??;
-    let Some(record) = open_record(config, key, &stored.data) else {
-        // With the keys of a host (the builder), a record that cannot be opened may be the record
-        // of another host that shares the store, so it is left to its own host and to its expiry.
-        if !config.key.is_namespaced() {
-            let _ = store.delete(key).await;
-        }
-        return None;
-    };
+    // A record that cannot be opened may be the record of another host that shares the store, so it
+    // is left to its own host and to its expiry.
+    let record = open_record(config, key, &stored.data)?;
     let now = unix_now();
     let idle_ends_at = record
         .last_seen
