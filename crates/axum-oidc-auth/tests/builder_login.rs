@@ -718,32 +718,30 @@ fn a_session_that_lasts_no_time_is_refused() {
 
 #[test]
 fn the_secrets_do_not_show_in_debug_output() {
+    // The messages are fixed texts: a test that guards secrets must not print them when it fails.
     let idp = Idp::start();
     let builder = OidcAuth::builder().host(host_with(&idp, good));
-    let secrets: [(&str, String); 2] = [
-        (
-            CLIENT_SECRET,
-            format!("{:?}", CLIENT_SECRET.parse::<ClientSecret>().unwrap()),
-        ),
-        (
-            SECRET,
-            format!("{:?}", SECRET.parse::<SessionSecret>().unwrap()),
-        ),
+    let values = [
+        format!("{:?}", CLIENT_SECRET.parse::<ClientSecret>().unwrap()),
+        format!("{:?}", SECRET.parse::<SessionSecret>().unwrap()),
     ];
+    let secrets = [CLIENT_SECRET, SECRET];
 
-    let shown = format!("{builder:?}");
+    let leaks = |shown: &str| secrets.iter().any(|secret| shown.contains(secret));
     assert!(
-        !shown.contains(CLIENT_SECRET) && !shown.contains(SECRET),
-        "{shown}"
+        !leaks(&format!("{builder:?}")),
+        "the Debug output of the builder shows a secret"
     );
-    let shown = format!("{:?}", builder.build().unwrap());
     assert!(
-        !shown.contains(CLIENT_SECRET) && !shown.contains(SECRET),
-        "{shown}"
+        !leaks(&format!("{:?}", builder.build().unwrap())),
+        "the Debug output of the configuration shows a secret"
     );
-    for (secret, shown) in secrets {
-        assert!(!shown.contains(secret), "{shown}");
-        assert!(shown.contains("***"), "{shown}");
+    for shown in &values {
+        assert!(!leaks(shown), "the Debug output of a secret value shows it");
+        assert!(
+            shown.contains("***"),
+            "the Debug output of a secret value is not redacted"
+        );
     }
 }
 
