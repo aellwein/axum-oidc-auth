@@ -1,122 +1,23 @@
-//! Axum layer and service implementation for OIDC authentication.
+//! The path of a request through the bearer layer.
 
-use std::{future::Future, marker::PhantomData, pin::Pin, sync::Arc};
+use std::sync::Arc;
 
 use axum_core::{
     extract::Request,
     response::{IntoResponse, Response},
 };
 use serde::de::DeserializeOwned;
-use tower::{BoxError, Layer, Service};
+use tower::Service;
 
 use crate::{
-    cache::{Cache, InMemoryCache},
+    cache::Cache,
     config::{AuthenticationConfigProvider, resolve_expected_audience},
     token::extract_bearer_token,
     validation::{get_oidc_config, resolve_expected_issuer, validate_and_cache_token},
 };
 
-/// A layer that provides `OIDC` authentication for Axum services.
-///
-/// It extracts the Bearer token from the request headers, validates it against
-/// the `OIDC` provider's `JWKS`, and injects the decoded claims into the request
-/// extensions.
-///
-/// This layer is generic over the configuration type `C` and the type of claims `T`.
-/// The configuration type must implement `AuthenticationConfigProvider`, and the
-/// claims type `T` must implement `DeserializeOwned`.
-#[derive(Clone)]
-pub struct OidcAuthenticationLayer<C, T> {
-    config: C,
-    cache: Arc<dyn Cache>,
-    _ty: PhantomData<T>,
-}
-
-impl<C, T> OidcAuthenticationLayer<C, T>
-where
-    C: AuthenticationConfigProvider + Clone + Send + Sync + 'static,
-{
-    /// Creates a new `OidcAuthenticationLayer` with the given configuration and a default in-memory cache.
-    #[must_use]
-    pub fn new(config: C) -> Self {
-        Self::with_cache(config, Arc::new(InMemoryCache::new()))
-    }
-
-    /// Creates a new `OidcAuthenticationLayer` with the given configuration and custom cache implementation.
-    #[must_use]
-    pub fn with_cache(config: C, cache: Arc<dyn Cache>) -> Self {
-        Self {
-            config,
-            cache,
-            _ty: PhantomData,
-        }
-    }
-}
-
-impl<S, C, T> Layer<S> for OidcAuthenticationLayer<C, T>
-where
-    C: AuthenticationConfigProvider + Clone + Send + Sync + 'static,
-{
-    type Service = OidcAuthenticationService<S, C, T>;
-
-    fn layer(&self, inner: S) -> Self::Service {
-        OidcAuthenticationService {
-            inner,
-            config: self.config.clone(),
-            cache: Arc::clone(&self.cache),
-            _ty: self._ty,
-        }
-    }
-}
-
-/// A service that implements `OIDC` authentication for Axum requests.
-///
-/// It extracts the Bearer token from the request headers, validates it against
-/// the `OIDC` provider's `JWKS`, and injects the decoded claims into the request
-/// extensions.
-///
-/// This service is generic over the inner service `S`, the configuration type `C`,
-/// and the type of claims `T`. The configuration type must implement
-/// `AuthenticationConfigProvider`, and the claims type `T` must implement `DeserializeOwned`.
-#[derive(Clone)]
-pub struct OidcAuthenticationService<S, C, T> {
-    inner: S,
-    config: C,
-    cache: Arc<dyn Cache>,
-    _ty: PhantomData<T>,
-}
-
-impl<S, C, T> Service<Request> for OidcAuthenticationService<S, C, T>
-where
-    S: Service<Request, Response = Response> + Send + 'static + Clone,
-    S::Future: Send + 'static,
-    S::Error: Into<BoxError>,
-    C: AuthenticationConfigProvider + Clone + Send + Sync + 'static,
-    T: DeserializeOwned + serde::Serialize + Clone + Send + Sync + 'static,
-{
-    type Response = S::Response;
-    type Error = S::Error;
-    type Future = Pin<Box<dyn Future<Output = Result<Self::Response, Self::Error>> + Send>>;
-
-    fn poll_ready(
-        &mut self,
-        cx: &mut std::task::Context<'_>,
-    ) -> std::task::Poll<Result<(), Self::Error>> {
-        self.inner.poll_ready(cx)
-    }
-
-    fn call(&mut self, req: Request) -> Self::Future {
-        Box::pin(authenticate::<S, C, T>(
-            self.inner.clone(),
-            req,
-            Arc::clone(&self.cache),
-            self.config.clone(),
-        ))
-    }
-}
-
 /// Validates the token of a request and calls `inner` with the claims in the request extensions,
-/// or answers with the error. This is the whole path of a request, for both kinds of layer.
+/// or answers with the error. This is the whole path of a request.
 pub(crate) async fn authenticate<S, C, T>(
     mut inner: S,
     mut req: Request,

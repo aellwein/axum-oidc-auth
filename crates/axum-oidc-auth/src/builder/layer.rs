@@ -15,8 +15,8 @@ use crate::{cache::Cache, layer::authenticate};
 /// A layer that validates bearer tokens and gives the claims of type `T` to the handlers. Make it
 /// with [`OidcAuth::bearer_layer`](super::OidcAuth::bearer_layer).
 ///
-/// It does the same as [`OidcAuthenticationLayer`](crate::OidcAuthenticationLayer), with the
-/// configuration of the builder. With several hosts, the host of the request chooses the
+/// It validates the token of every request against the provider of the host, and puts the claims
+/// into the request extensions. With several hosts, the host of the request chooses the
 /// configuration: its provider and its audience. A request for a host that has none gets the
 /// answer that [`UnknownHosts`](super::UnknownHosts) says.
 pub struct BearerLayer<T> {
@@ -58,7 +58,12 @@ impl<S, T> Layer<S> for BearerLayer<T> {
     }
 }
 
-/// The service of a [`BearerLayer`].
+/// The service of a [`BearerLayer`], which wraps the service of your application.
+///
+/// A request is validated against the host that it was sent to. A request with a valid token
+/// reaches the inner service with the claims in its extensions (the [`Claims`](crate::Claims)
+/// extractor or your own type reads them). A request for a host that nobody declared gets the
+/// answer that [`UnknownHosts`](super::UnknownHosts) says.
 pub struct BearerService<S, T> {
     inner: S,
     layer: BearerLayer<T>,

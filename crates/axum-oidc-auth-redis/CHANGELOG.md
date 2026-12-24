@@ -2,6 +2,12 @@
 
 All notable changes to axum-oidc-auth-redis are listed here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/). The crate is released together with axum-oidc-auth, under the same version.
 
+## Unreleased
+
+### Changed
+
+- Released as 2.0.0 together with axum-oidc-auth 2.0.0, whose types it implements. `RedisCache` and `RedisSessionStore` are unchanged. The examples use the builder: `OidcAuth::builder().cache(..)` for the cache and `LoginBuilder::session_store(..)` for the store.
+
 ## 1.0.0 - 2026-12-23
 
 The first release of axum-oidc-auth-redis. It starts at 1.0.0, like axum-oidc-auth, with which it is released.

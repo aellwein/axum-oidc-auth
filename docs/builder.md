@@ -73,7 +73,7 @@ let app = Router::new()
 
 The host of the redirect URI must be the host that the settings belong to, because the callback has
 to arrive where the login started. For the flow, the cookie and its limits, see
-[Browser login](login.md). Its `LoginConfig` calls are listed with their builder counterparts in
+[Browser login](login.md). The 1.x calls of the login are listed with their builder counterparts in
 [Migrating from 1.x](migration.md).
 
 A host can have a bearer layer and a login. Both are made from the same `OidcAuth`, and a host

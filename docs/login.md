@@ -1,18 +1,18 @@
 # Browser login (feature `login`)
 
-The layers above validate bearer tokens. For a web application whose users log in with a
-browser, enable the `login` feature:
+The bearer layer validates tokens. For a web application whose users log in with a browser,
+enable the `login` feature and configure a login on the host, see [The builder](builder.md):
 
 ```toml
-axum-oidc-auth = { version = "1", features = ["login"] }
+axum-oidc-auth = { version = "2", features = ["login"] }
 ```
 
-`OidcLoginLayer` serves the login itself: `/auth` sends the browser to the provider, the path
+The login layer serves the login itself: `/auth` sends the browser to the provider, the path
 of the redirect URI completes the login, and `/auth/logout` ends the session. Handlers get the
 user through the `Session<T>` and `OptionalSession<T>` extractors.
 
 ```rust,ignore
-use axum_oidc_auth::login::{LoginConfig, OidcLoginLayer, Session};
+use axum_oidc_auth::{Host, OidcAuth, login::Session};
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct User {
@@ -24,18 +24,26 @@ async fn me(session: Session<User>) -> String {
     session.claims.email.unwrap_or(session.claims.sub)
 }
 
-let config = LoginConfig::new(
-    "https://idp.example/realms/main", // the issuer
-    "my-client",                       // client ID, also the audience of the ID token
-    "https://app.example/auth/callback", // registered at the provider
-    std::env::var("SESSION_SECRET")?,  // at least 32 random bytes, shared by all instances
-)?
-.with_client_secret(std::env::var("CLIENT_SECRET")?)
-.with_require_login(true); // send every visitor without a session to the login
+let auth = OidcAuth::builder()
+    .host(
+        Host::builder("app.example")
+            .provider("https://idp.example/realms/main") // the issuer
+            .login(|l| {
+                // The client ID is also the audience of the ID token.
+                l.confidential_client("my-client", std::env::var("CLIENT_SECRET")?)
+                    // Registered at the provider. Its host is the host above.
+                    .redirect_uri("https://app.example/auth/callback")
+                    // At least 32 random bytes, shared by all instances.
+                    .session_secret(std::env::var("SESSION_SECRET")?)
+                    // Send every visitor without a session to the login.
+                    .require_login(true)
+            }),
+    )
+    .build()?;
 
 let app = Router::new()
     .route("/me", get(me))
-    .layer(OidcLoginLayer::<User>::new(config));
+    .layer(auth.login_layer::<User>()?);
 ```
 
 How it is secured:
@@ -51,8 +59,8 @@ How it is secured:
 - After the login the browser returns only to paths of your own site, never to another host.
 - HTTPS is required for the provider and the redirect URI, loopback hosts excepted.
 
-Limits to know about: a stateless session cannot be revoked before it ends, so keep
-`with_session_max_age` short (default 30 minutes). Access and refresh tokens are not kept and
+Limits to know about: a stateless session cannot be revoked before it ends, so keep its
+`max_age` (`login(|l| l.session(|s| s.max_age(..)))`) short (default 30 minutes). Access and refresh tokens are not kept and
 the session is not refreshed. Claims are a snapshot from the login. Logout by `GET` can be
 triggered by any site and at most logs the user out. The `sessions` feature, below, lifts the
 first two limits.
@@ -60,7 +68,7 @@ first two limits.
 ### Claims from the userinfo endpoint
 
 Many providers keep the profile, the groups or the email out of the ID token. With
-`with_userinfo(true)` the login asks the provider's `userinfo_endpoint` with the access token and
+`userinfo(true)` the login asks the provider's `userinfo_endpoint` with the access token and
 merges the answer into the claims, before they are read as your claims type. It works with both
 kinds of session.
 
@@ -81,18 +89,26 @@ With the `sessions` feature (which implies `login`), the session can live in a s
 server instead of in the cookie:
 
 ```toml
-axum-oidc-auth = { version = "1", features = ["sessions"] }
+axum-oidc-auth = { version = "2", features = ["sessions"] }
 ```
 
 ```rust,ignore
 use std::sync::Arc;
-use axum_oidc_auth::login::{InMemorySessionStore, LoginConfig};
+use axum_oidc_auth::login::InMemorySessionStore;
 
-let config = LoginConfig::new(issuer, client_id, redirect_uri, secret)?
-    .with_session_store(Arc::new(InMemorySessionStore::new()));
+Host::builder("app.example")
+    .provider(issuer)
+    .login(|l| {
+        l.confidential_client(client_id, client_secret)
+            .redirect_uri(redirect_uri)
+            .session_secret(secret)
+            .session_store(Arc::new(InMemorySessionStore::new()), |s| s)
+    })
 ```
 
-Without `with_session_store` nothing changes: the stateless cookie is used.
+The closure of `session_store` has the options that only a store has (`max_age`, `idle_timeout`,
+`refresh_leeway`, `token_revocation` and `backchannel_logout_path`). Without `session_store`
+nothing changes: the stateless cookie is used, and `session(|s| s.max_age(..))` sets its lifetime.
 
 - The cookie holds only a random identifier of 256 bits. The claims and the tokens are in the
   store, encrypted with the key derived from your session secret. The store key is a hash of
@@ -101,11 +117,11 @@ Without `with_session_store` nothing changes: the stateless cookie is used.
   logout also revokes the refresh token and the access token at the provider (RFC 7009), if the
   provider announces a `revocation_endpoint`, so that they are not good for anything after the
   logout. A provider that is down or slow cannot hold up the logout: the revocation has a time
-  limit of 5 seconds, and a failure is only logged. `with_token_revocation(false)` switches it
+  limit of 5 seconds, and a failure is only logged. `token_revocation(false)` switches it
   off, for a provider that revokes more than you want, such as every session of the user.
 - Every login gets a new identifier, and ends the session that the browser had before.
-- A session ends at its absolute limit (`with_session_max_age`, 6 hours by default with a store),
-  or when it has not been used for the idle timeout (`with_session_idle_timeout`, 30 minutes by
+- A session ends at its absolute limit (`max_age`, 6 hours by default with a store),
+  or when it has not been used for the idle timeout (`idle_timeout`, 30 minutes by
   default), whichever comes first.
 - The access token is available to handlers with `Session::access_token()`, which returns an
   error once it has expired. It is checked against the `at_hash` claim of the ID token when the
@@ -120,15 +136,17 @@ Without `with_session_store` nothing changes: the stateless cookie is used.
 `axum-oidc-auth-redis`, which keeps the sessions in Redis or Valkey:
 
 ```toml
-axum-oidc-auth = { version = "1", features = ["sessions"] }
-axum-oidc-auth-redis = "1"
+axum-oidc-auth = { version = "2", features = ["sessions"] }
+axum-oidc-auth-redis = "2"
 ```
 
 ```rust,ignore
 let client = redis::Client::open("redis://valkey.internal:6379/0")?;
 let manager = redis::aio::ConnectionManager::new(client).await?;
-let config = LoginConfig::new(issuer, client_id, redirect_uri, secret)?
-    .with_session_store(Arc::new(RedisSessionStore::new(manager).with_prefix("my-app")));
+let store = RedisSessionStore::new(manager).with_prefix("my-app");
+
+// In the login of the host:
+//     .session_store(Arc::new(store), |s| s)
 ```
 
 All instances need the same session secret and the same prefix. Set the server up so that it does
@@ -145,7 +163,7 @@ server.
 
 1. Register the URL of the endpoint as the back-channel logout URI of the client at the
    provider, for example `https://app.example/auth/backchannel-logout`. The path is
-   `with_backchannel_logout_path`, `/auth/backchannel-logout` by default. Some providers also
+   `backchannel_logout_path`, `/auth/backchannel-logout` by default. Some providers also
    want the client set to send the session ID (`sid`).
 2. Make the endpoint reachable for the provider. It is a `POST` from the provider's servers, not
    from a browser, so no cookie comes with it.
@@ -174,25 +192,25 @@ every store has to pass. Run them from the tests of your store.
 ### Parameters of the authorization request
 
 Providers have parameters of their own for the request that sends the browser to them. Add one
-with `LoginConfig::with_authorization_param`, for example Google's `access_type=offline`, or
+with `authorization_param(name, value)` of the login builder, for example Google's `access_type=offline`, or
 `login_hint`, `prompt`, `max_age` and `acr_values`. A second value for the same name replaces the
 first. The parameters that the flow sets itself (`response_type`, `client_id`, `redirect_uri`,
 `scope`, `state`, `nonce`, `code_challenge`, `code_challenge_method`) cannot be changed, and an
-attempt is ignored. Scopes are set with `with_scopes`.
+attempt is a problem that `build()` reports. Scopes are set with `scopes`.
 
 ### Refreshing the access token
 
 If the provider issued a refresh token, the layer refreshes the access token on the first request
-that comes in within `with_refresh_leeway` (30 seconds by default) of its expiry, before the
+that comes in within `refresh_leeway` (30 seconds by default) of its expiry, before the
 handler runs. A session whose access token has no known expiry is not refreshed.
 
 An application asks for a refresh token like this:
 
 | Provider                      | How to get a refresh token                                             |
 |-------------------------------|------------------------------------------------------------------------|
-| Keycloak, Authentik, Entra ID | add the scope `offline_access` with `with_scopes`                      |
+| Keycloak, Authentik, Entra ID | add the scope `offline_access` with `scopes`                           |
 | Auth0, Okta                   | add the scope `offline_access`, and allow offline access for the API   |
-| Google                        | `with_authorization_param("access_type", "offline")`                   |
+| Google                        | `authorization_param("access_type", "offline")`                        |
 |                               | and `("prompt", "consent")` to get one again for a user who has agreed |
 
 - **Rotation.** A new refresh token from the provider replaces the old one. Without one, the old
@@ -219,3 +237,6 @@ An application asks for a refresh token like this:
 `InMemorySessionStore` is for a single instance. It forgets everything on a restart, and
 instances do not share it. For several instances, implement `SessionStore` on a shared database.
 The contract is on the trait.
+
+With several hosts, every host has its own login, client, secrets and sessions, see
+[Several hosts](builder.md#several-hosts).

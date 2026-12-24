@@ -7,7 +7,7 @@ use http::Method;
 use serde::{Serialize, de::DeserializeOwned};
 use tower::{BoxError, Layer, Service};
 
-use crate::cache::{Cache, InMemoryCache};
+use crate::cache::Cache;
 
 use super::{
     config::LoginConfig,
@@ -48,12 +48,6 @@ impl<T> Clone for OidcLoginLayer<T> {
 }
 
 impl<T> OidcLoginLayer<T> {
-    /// Creates the layer with an in-memory cache for the provider's configuration and keys.
-    #[must_use]
-    pub fn new(config: LoginConfig) -> Self {
-        Self::with_cache(config, Arc::new(InMemoryCache::new()))
-    }
-
     /// Creates the layer with a custom cache for the provider's configuration and keys.
     #[must_use]
     pub fn with_cache(config: LoginConfig, cache: Arc<dyn Cache>) -> Self {

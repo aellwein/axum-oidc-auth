@@ -7,7 +7,7 @@
 //! ```no_run
 //! use std::sync::Arc;
 //!
-//! use axum_oidc_auth::login::LoginConfig;
+//! use axum_oidc_auth::{Host, OidcAuth};
 //! use axum_oidc_auth_redis::RedisSessionStore;
 //!
 //! # async fn example() -> Result<(), Box<dyn std::error::Error>> {
@@ -17,14 +17,19 @@
 //! let manager = redis::aio::ConnectionManager::new(client).await?;
 //!
 //! let store = RedisSessionStore::new(manager).with_prefix("my-app");
-//! let config = LoginConfig::new(
-//!     "https://idp.example/realms/main",
-//!     "my-client",
-//!     "https://app.example/auth/callback",
-//!     "a session secret of at least 32 bytes, from a secret store",
-//! )?
-//! .with_session_store(Arc::new(store));
-//! # let _ = config;
+//! let auth = OidcAuth::builder()
+//!     .host(
+//!         Host::builder("app.example")
+//!             .provider("https://idp.example/realms/main")
+//!             .login(|l| {
+//!                 l.confidential_client("my-client", "a client secret, from a secret store")
+//!                     .redirect_uri("https://app.example/auth/callback")
+//!                     .session_secret("a session secret of at least 32 bytes, from a secret store")
+//!                     .session_store(Arc::new(store), |s| s)
+//!             }),
+//!     )
+//!     .build()?;
+//! # let _ = auth;
 //! # Ok(())
 //! # }
 //! ```
@@ -40,18 +45,22 @@
 //! ```no_run
 //! use std::sync::Arc;
 //!
-//! use axum_oidc_auth::{Claims, OidcAuthenticationLayer};
+//! use axum_oidc_auth::{Claims, Host, OidcAuth};
 //! use axum_oidc_auth_redis::RedisCache;
-//! # use axum_oidc_auth::AuthenticationConfigProvider;
 //!
-//! # async fn example(config: impl AuthenticationConfigProvider + Clone + Send + Sync + 'static) -> Result<(), Box<dyn std::error::Error>> {
+//! # async fn example() -> Result<(), Box<dyn std::error::Error>> {
 //! let client = redis::Client::open("redis://valkey.internal:6379/0")?;
 //! let manager = redis::aio::ConnectionManager::new(client).await?;
 //!
-//! let layer = OidcAuthenticationLayer::<_, Claims>::with_cache(
-//!     config,
-//!     Arc::new(RedisCache::new(manager).with_prefix("my-app")),
-//! );
+//! let auth = OidcAuth::builder()
+//!     .cache(Arc::new(RedisCache::new(manager).with_prefix("my-app")))
+//!     .host(
+//!         Host::builder("api.example")
+//!             .provider("https://idp.example/realms/main")
+//!             .bearer(|b| b.audience("my-api")),
+//!     )
+//!     .build()?;
+//! let layer = auth.bearer_layer::<Claims>()?;
 //! # let _ = layer;
 //! # Ok(())
 //! # }

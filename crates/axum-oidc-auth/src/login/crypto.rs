@@ -32,10 +32,6 @@ impl hkdf::KeyType for KeyLen {
 #[derive(Clone)]
 pub struct SealingKey {
     aead: Arc<LessSafeKey>,
-    /// Whether the keys belong to a namespace, which is a host of the builder. Only stored
-    /// sessions need to know.
-    #[cfg(feature = "sessions")]
-    namespaced: bool,
     /// The key of the index values (see [`SealingKey::index_value`]).
     #[cfg(feature = "sessions")]
     index: Arc<hmac::Key>,
@@ -94,8 +90,6 @@ impl SealingKey {
         Ok(Self {
             aead: Arc::new(LessSafeKey::new(key)),
             #[cfg(feature = "sessions")]
-            namespaced: namespace.is_some(),
-            #[cfg(feature = "sessions")]
             index,
         })
     }
@@ -104,14 +98,6 @@ impl SealingKey {
     /// hexadecimal. It is an HMAC-SHA256 of the value under a key derived from the secret, with
     /// its own `purpose`, so a store learns neither the `sub` nor the `sid`, and a value for one
     /// purpose is not one for another.
-    /// Whether the keys belong to a namespace. What cannot be opened with such a key may belong to
-    /// another namespace, so it must not be thrown away.
-    #[cfg(feature = "sessions")]
-    #[must_use]
-    pub fn is_namespaced(&self) -> bool {
-        self.namespaced
-    }
-
     /// The context of a derived key: its purpose, and the namespace if there is one. The zero byte
     /// keeps a namespace from being read as part of the purpose.
     fn info<'a>(purpose: &'a [u8], namespace: Option<&'a str>) -> Vec<&'a [u8]> {

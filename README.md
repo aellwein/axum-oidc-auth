@@ -9,6 +9,8 @@ A configurable OIDC (OpenID Connect) authentication layer for [Axum](https://git
 
 ## Features
 
+- **One builder**: `OidcAuth::builder()` configures bearer tokens, login and sessions for one host or
+  several, and `build()` reports every mistake at once.
 - **Bearer token layer**: validates JWTs against the provider's keys, with issuer, audience,
   `exp` and `nbf` checks, and caches what it can.
 - **Browser login** (feature `login`): authorization code flow with PKCE, an encrypted session
@@ -27,48 +29,43 @@ Add the crate to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-axum-oidc-auth = "1"
+axum-oidc-auth = "2"
 ```
 
 Validate bearer tokens on a route:
 
 ```rust
 use axum::{routing::get, Router};
-use axum_oidc_auth::{AuthenticationConfigProvider, Claims, OidcAuthenticationLayer};
-
-#[derive(Clone)]
-struct AppConfig;
-
-impl AuthenticationConfigProvider for AppConfig {
-    fn get_provider_url(&self) -> String {
-        "https://your-oidc-provider.com".to_string()
-    }
-
-    fn get_openid_configuration_url(&self) -> Option<String> {
-        None // uses /.well-known/openid-configuration
-    }
-
-    fn get_expected_audience(&self) -> Option<Vec<String>> {
-        Some(vec!["my-api".to_string()])
-    }
-}
+use axum_oidc_auth::{Claims, Host, OidcAuth};
 
 async fn protected(claims: Claims) -> String {
     format!("Hello, user {}!", claims.sub)
 }
 
+let auth = OidcAuth::builder()
+    .host(
+        Host::builder("api.example")
+            .provider("https://your-oidc-provider.com")
+            .bearer(|b| b.audience("my-api")),
+    )
+    .build()?;
+
 let app = Router::new()
     .route("/protected", get(protected))
-    .layer(OidcAuthenticationLayer::<AppConfig, Claims>::new(AppConfig));
+    .layer(auth.bearer_layer::<Claims>()?);
 ```
 
-The audience is required. For users who log in with a browser, enable the `login` feature, see
-[Browser login](https://github.com/aellwein/axum-oidc-auth/blob/main/docs/login.md).
+The audience is required, and `build()` reports every mistake in the configuration when the server
+starts. For users who log in with a browser, enable the `login` feature, see
+[Browser login](https://github.com/aellwein/axum-oidc-auth/blob/main/docs/login.md). One `OidcAuth`
+can serve several hosts, each with its own provider and sessions, see
+[The builder](https://github.com/aellwein/axum-oidc-auth/blob/main/docs/builder.md). Coming from 1.x? See
+[Migrating from 1.x](https://github.com/aellwein/axum-oidc-auth/blob/main/docs/migration.md).
 
 ## Documentation
 
-- [The builder](https://github.com/aellwein/axum-oidc-auth/blob/main/docs/builder.md): the 2.0 way to configure bearer, login and sessions,
-  and to serve several hosts from one application. It is on `main`, and not in a release yet.
+- [The builder](https://github.com/aellwein/axum-oidc-auth/blob/main/docs/builder.md): how to configure bearer, login and sessions,
+  and to serve several hosts from one application.
 - [Migrating from 1.x](https://github.com/aellwein/axum-oidc-auth/blob/main/docs/migration.md): where each 1.x call is in the builder.
 - [Bearer token validation](https://github.com/aellwein/axum-oidc-auth/blob/main/docs/bearer-tokens.md): usage, custom claims, issuer, audience and
   configuration.

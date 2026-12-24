@@ -228,7 +228,26 @@ pub struct OidcAuth {
 }
 
 impl OidcAuth {
-    /// Starts the configuration.
+    /// Starts the configuration of an application.
+    ///
+    /// Add a [`Host`](super::Host) for every host the application serves, then call
+    /// [`build`](OidcAuthBuilder::build). Nothing is checked before that: a setter never fails, and
+    /// `build()` reports every problem at once.
+    ///
+    /// ```
+    /// use axum_oidc_auth::{Claims, Host, OidcAuth};
+    ///
+    /// let auth = OidcAuth::builder()
+    ///     .host(
+    ///         Host::builder("api.example")
+    ///             .provider("https://idp.example")
+    ///             .bearer(|b| b.audience("my-api")),
+    ///     )
+    ///     .build()?;
+    /// let layer = auth.bearer_layer::<Claims>()?;
+    /// # let _ = layer;
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn builder() -> OidcAuthBuilder {
         OidcAuthBuilder::new()
     }

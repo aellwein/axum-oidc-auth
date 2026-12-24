@@ -8,7 +8,6 @@ All notable changes to axum-oidc-auth are listed here, newest first. The format 
 
 - A builder for the configuration, the first part of the 2.0 design (`docs/design/oidc-auth-builder.md`). `OidcAuth::builder()` takes a `Host` with its provider and its bearer settings, `build()` checks everything and reports every problem at once, and `OidcAuth::bearer_layer` makes the layer. The new types are `OidcAuth`, `OidcAuthBuilder`, `Host`, `HostBuilder`, `BearerBuilder`, `BearerLayer`, `BearerService`, `BuildError` and `BuildProblem`, and the values `HostName`, `ProviderUrl`, `DiscoveryUrl` and `ValueError` in the module `builder`.
 - A setter never fails: a value that is not valid is remembered, and `build()` lists it with the host and the setting. Options that contradict each other (`discovery_default` and `discovery_url`, `audience` and `allow_any_audience`) are an error, and a missing audience is found when the server starts, not at the first request.
-- The 1.x API is unchanged. Its constructors are removed in the 2.0.0 release.
 - The CI checks the public API against the last release with `cargo-semver-checks`.
 - The browser login on the builder (feature `login`), the second part of the 2.0 design. `HostBuilder::login` takes a `LoginBuilder` for the client (`confidential_client` or `public_client`), the redirect URI, the session secret and the other settings of `LoginConfig`, and `OidcAuth::login_layer` makes the layer. A host can have bearer settings, login settings or both, and the layers share the cache. The new values are `ClientId`, `ClientSecret`, `RedirectUri` and `SessionSecret`. The secrets are never shown by `Debug`.
 - The sessions on the builder (feature `sessions`): `LoginBuilder::session` takes a `SessionBuilder` for the lifetime of a session in the cookie, and `LoginBuilder::session_store` takes the store and a `StoredSessionBuilder` for what only makes sense with a store: the idle timeout, the refresh leeway, the token revocation and the back-channel logout path. The two are different types, so a stored-only option cannot be set without a store.
@@ -18,6 +17,17 @@ All notable changes to axum-oidc-auth are listed here, newest first. The format 
 - What one host has sealed cannot be opened by another: the keys of the session cookie, the login state and the stored sessions are derived from the secret and from the host, the provider and the client. A session of one host is refused on another, also with the same secret and the same store, and a back-channel logout ends only the sessions of the host that it was sent to. A configuration from the builder leaves a stored record alone that it cannot open, because it may belong to another host that shares the store. A cookie of a 1.x `LoginConfig` does not work with the builder, because its key has no host: users log in once after the move.
 - `login_layer` returns the new `LoginLayer`, which serves the hosts. A host that has a login on plain HTTP (loopback) also answers to its name with the port 80 written out. A comma is not valid in a host name.
 - The cache lifetimes of the host (`jwks_cache_ttl`, `config_cache_ttl`, `jwks_refresh_cooldown`) apply to the login as well as to the bearer layer.
+
+### Removed
+
+- **Breaking:** the 1.x way to configure the layers. `OidcAuthenticationLayer`, `OidcAuthenticationService`, `AuthenticationConfigProvider`, `OidcLoginLayer`, `OidcLoginService`, `LoginConfig` and `OidcConfiguration` are no longer public, and the `config` and `layer` modules are private. Configure with `OidcAuth::builder()` instead, and make the layers with `OidcAuth::bearer_layer` and `OidcAuth::login_layer`. `docs/migration.md` maps each 1.x call to the builder.
+
+### Changed
+
+- **Breaking:** a session cookie of 1.x does not work with the builder, because its key is derived from the host as well. Users log in once after the move.
+- A stored session record that a host cannot open is no session, and it is left alone instead of deleted: it may belong to another host that shares the store, and it expires with its session.
+- The audience is checked when `build()` runs, and a cleartext provider is refused there too, so a mistake no longer shows up as `500` at the first request.
+- Version 2.0.0 is released together with `axum-oidc-auth-redis` 2.0.0.
 
 ## 1.0.0 - 2026-12-23
 

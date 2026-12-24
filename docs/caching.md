@@ -6,10 +6,12 @@ network call to the provider in the normal case:
 - the OpenID configuration (24 hours by default),
 - each signing key by its `kid` (1 hour by default),
 - the result of a token validation, until the token expires but at most for
-  `get_token_cache_max_ttl` (5 minutes by default; a zero duration turns it off).
+  `token_cache_max_ttl` (5 minutes by default; a zero duration turns it off).
 
-The cache keys are typed, so the different kinds cannot be mixed up. The lifetimes are configured
-with the methods of `AuthenticationConfigProvider`, see [Bearer token validation](bearer-tokens.md).
+The cache keys are typed, so the different kinds cannot be mixed up. The lifetimes are set on the
+host: `jwks_cache_ttl`, `config_cache_ttl` and `jwks_refresh_cooldown`, and on the bearer part
+`token_cache_max_ttl`, see [Bearer token validation](bearer-tokens.md). One cache is shared by all
+the hosts of an `OidcAuth`, and its keys keep the providers and audiences apart.
 
 ## Redis and Valkey
 
@@ -18,19 +20,22 @@ The crate `axum-oidc-auth-redis` has `RedisCache`, a `Cache` for Redis and Valke
 ```rust
 use std::sync::Arc;
 
-use axum_oidc_auth::OidcAuthenticationLayer;
+use axum_oidc_auth::OidcAuth;
 use axum_oidc_auth_redis::RedisCache;
 
 let client = redis::Client::open("redis://valkey.internal:6379/0")?;
 let manager = redis::aio::ConnectionManager::new(client).await?;
 
-let layer = OidcAuthenticationLayer::with_cache(config, Arc::new(RedisCache::new(manager)));
+let auth = OidcAuth::builder()
+    .cache(Arc::new(RedisCache::new(manager)))
+    .host(host)
+    .build()?;
 ```
 
 A token that one instance has validated is accepted by the others without another signature check
 until its cache entry expires. If the server cannot be reached, the layers go to the provider
 instead. Set a response timeout on the connection, because the cache is used on the request path.
-`OidcLoginLayer::with_cache` takes it as well.
+The login layer uses the same cache.
 
 ## Custom Cache Backend
 
@@ -42,7 +47,7 @@ by the others without another signature check, for as long as it is cached.
 ```rust
 use std::{sync::Arc, time::Duration};
 
-use axum_oidc_auth::{Cache, CacheFuture, OidcAuthenticationLayer};
+use axum_oidc_auth::{Cache, CacheFuture, OidcAuth};
 
 struct RedisCache {
     client: redis::Client,
@@ -69,7 +74,7 @@ impl Cache for RedisCache {
 
 // Use the custom cache
 let redis_cache = Arc::new(RedisCache::new("redis://localhost"));
-let layer = OidcAuthenticationLayer::with_cache(config, redis_cache);
+let auth = OidcAuth::builder().cache(redis_cache).host(host).build()?;
 ```
 
 Rules for an implementation:

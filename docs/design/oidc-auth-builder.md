@@ -1,7 +1,9 @@
 # One builder for both layers, with a configuration per host
 
-Status: design agreed in discussion, not implemented yet. It is a breaking change, so it ships as
-2.0.0. The questions of the first review are answered, see "Decisions" at the end.
+Status: implemented for 2.0.0, which is a breaking change. `HostResolver` and the other items of
+"After 2.0" are not part of it. The questions of the first review are answered, see "Decisions" at
+the end. The sections below describe the design as it was agreed, including the 1.x API that it
+replaces.
 
 ## Why
 

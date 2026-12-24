@@ -54,7 +54,11 @@ impl<S: Clone, T> Layer<S> for LoginLayer<T> {
     }
 }
 
-/// The service of a [`LoginLayer`].
+/// The service of a [`LoginLayer`], which wraps the service of your application.
+///
+/// For a request it serves the login routes of the host that the request was sent to, or passes
+/// the request on with the session of that host, as the settings of the host say. A request for a
+/// host that nobody declared gets the answer that [`UnknownHosts`](super::UnknownHosts) says.
 pub struct LoginService<S, T> {
     inner: S,
     hosts: Arc<Dispatcher<OidcLoginService<S, T>>>,

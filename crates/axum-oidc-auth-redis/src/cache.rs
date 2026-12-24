@@ -13,7 +13,7 @@ use crate::{DEFAULT_PREFIX, millis};
 /// keys and the claims of validated tokens in a cache. With a shared one, the instances of an
 /// application fetch the configuration and the keys once, and a token that one instance has
 /// validated is accepted by the others without another signature check, for as long as it is
-/// cached (`AuthenticationConfigProvider::get_token_cache_max_ttl`).
+/// cached (`BearerBuilder::token_cache_max_ttl`).
 ///
 /// A value is stored as a string under `<prefix>:c:<key>` with the lifetime as its expiry, so the
 /// server never returns an entry that has expired.
