@@ -20,8 +20,8 @@ use axum_core::{
 };
 use axum_oidc_auth::{
     BuildError, Claims, Host, HostBuilder, OidcAuth,
-    builder::{ClientSecret, LoginBuilder, SessionSecret},
-    login::{ClientAuth, OidcLoginService, Session},
+    builder::{ClientSecret, LoginBuilder, LoginService, SessionSecret},
+    login::{ClientAuth, Session},
 };
 use common::{CLIENT_ID, CODE, Idp};
 use http::{Method, StatusCode, header};
@@ -77,7 +77,7 @@ impl Service<Request> for App {
     }
 }
 
-type Svc = OidcLoginService<App, User>;
+type Svc = LoginService<App, User>;
 
 // ---- building ------------------------------------------------------------------------------
 

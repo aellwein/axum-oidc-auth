@@ -60,6 +60,10 @@ name = "builder_login"
 required-features = ["login"]
 
 [[test]]
+name = "builder_hosts"
+required-features = ["login"]
+
+[[test]]
 name = "builder_sessions"
 required-features = ["sessions"]
 

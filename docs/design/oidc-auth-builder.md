@@ -128,9 +128,10 @@ half-configured, which is what this design avoids.
 ### Hosts
 
 - `Host::builder("app.example")` names the host and port the settings belong to. The host is
-  compared in lower case, with the default port left out (in the first version, only the port 443;
-  the default port of plain HTTP follows with the login, which knows the scheme). With a login, `build()` refuses a host
-  that is not the host of the redirect URI: the callback has to arrive where the login started.
+  compared in lower case, with the default port left out: 443 always, and for a host with a login on
+  plain HTTP (loopback, for development) also 80, which a client may write out. With a login,
+  `build()` refuses a host that is not the host of the redirect URI: the callback has to arrive
+  where the login started. Two hosts that answer to the same name are refused.
 - A request is matched by the authority of an absolute request URI, or else the `Host` header, and
   by `X-Forwarded-Host` only if it is switched on (below). A value with credentials, a path or a
   query matches nothing.
@@ -163,10 +164,12 @@ login state and the session cookie, its provider metadata, and its handle to the
 Nothing that is tied to a host can be reached except through the lookup by host name, so a key or
 a session of one host is never at hand when another host is served.
 
-- **Sessions:** hosts may share one `SessionStore`, but every record is stored under a key that is
-  derived from the host name, the issuer and the client ID, so a host cannot read the records of
-  another one. A test checks that a session cookie of host A is refused on host B, also with the
-  same secret and the same store.
+- **Sessions:** hosts may share one `SessionStore`. The keys that seal the session cookie, the login
+  state and the stored records are derived from the session secret and from the host name, the
+  provider and the client ID, so a host cannot open what another one has sealed. Tests check that a
+  session cookie of host A is refused on host B, also with the same secret and the same store. A
+  record that a host cannot open is left alone and expires, because it may belong to another host
+  that shares the store: with a store, a request on host B must not log the user out on host A.
 - **Back-channel logout:** each host serves its own route and ends only its own sessions. A provider
   registers one logout URL per client, so every host gets its own client at the provider, which is
   also what its redirect URI requires. Hosts that share a client would have to share a store
@@ -179,9 +182,10 @@ a session of one host is never at hand when another host is served.
 ### Extension points
 
 - **`Cache`, `SessionStore`:** the traits of 1.x stay, with their conformance kit.
-- **`HostResolver`:** `async fn resolve(&self, host: &str) -> Option<Arc<HostSettings>>`. The built map
-  is the default implementation. A custom one reads the hosts from a database. `HostSettings` is
-  `#[non_exhaustive]` and cannot be built by hand, only by `Host::builder(..).build_settings()`.
+- **`HostResolver`:** not in 2.0.0, see "After 2.0". It would be `async fn resolve(&self, host:
+  &str) -> Option<Arc<HostSettings>>`, with the built map as the default implementation, for hosts
+  that are read from a database. `HostSettings` would be `#[non_exhaustive]` and made only by the
+  builder.
 - **New capabilities** (introspection of opaque tokens, DPoP, mTLS-bound tokens, `private_key_jwt`,
   PAR) arrive as a sub-builder on `Host`, validated in `build()`, with their settings in
   `HostSettings`. None of that changes an existing method.
@@ -236,8 +240,9 @@ form. 1.x gets fixes only. Types that are not about configuration (`Claims`, `Se
 1. The core: newtypes, `BuildError`, the provider settings, `Host` and `OidcAuth` with the bearer
    layer, and `cargo-semver-checks` in CI. Tests for every refusal in `build()`, and a compile-fail test for what must not compile.
 2. Login and sessions on the builder, with the sub-builders for the client, the paths and the session.
-3. Host dispatch, the per-host runtimes, `UnknownHosts`, `HostResolver`, and the per-host
-   isolation tests (sessions, keys, back-channel logout, unknown hosts).
+3. Host dispatch, the per-host keys and state, `UnknownHosts`, `trust_forwarded_host`, and the
+   per-host isolation tests (sessions, keys, back-channel logout, unknown hosts). `HostResolver` is
+   not part of it, see "After 2.0".
 4. Documentation, the migration table, the examples, and the release of 2.0.0.
 
 ## After 2.0
@@ -245,6 +250,10 @@ form. 1.x gets fixes only. Types that are not about configuration (`Claims`, `Se
 These are not blockers. Each of them is an addition under the compatibility rules, so it can come in
 a minor release when someone needs it:
 
+- **Hosts that are resolved at runtime (`HostResolver`):** a trait that looks the configuration up
+  by host, for applications whose hosts live in a database. It needs a public settings type, a cache
+  of the per-host state, and a rule for when that state is dropped, which is why it does not block
+  2.0.0.
 - **Several issuers for bearer tokens on one host:** a list of trusted issuers on the bearer
   sub-builder. The issuer is read from the token only to choose among the configured ones.
 - **Several providers for login on one host:** named providers, each with its own callback route

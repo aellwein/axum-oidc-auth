@@ -83,7 +83,7 @@ mod validation;
 // Public re-exports for convenience
 pub use builder::{
     BearerBuilder, BearerLayer, BearerService, BuildError, BuildProblem, Host, HostBuilder,
-    OidcAuth, OidcAuthBuilder,
+    OidcAuth, OidcAuthBuilder, UnknownHosts,
 };
 pub use cache::{Cache, CacheFuture, InMemoryCache};
 pub use config::{AuthenticationConfigProvider, OidcConfiguration};

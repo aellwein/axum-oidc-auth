@@ -32,6 +32,10 @@ impl hkdf::KeyType for KeyLen {
 #[derive(Clone)]
 pub struct SealingKey {
     aead: Arc<LessSafeKey>,
+    /// Whether the keys belong to a namespace, which is a host of the builder. Only stored
+    /// sessions need to know.
+    #[cfg(feature = "sessions")]
+    namespaced: bool,
     /// The key of the index values (see [`SealingKey::index_value`]).
     #[cfg(feature = "sessions")]
     index: Arc<hmac::Key>,
@@ -49,6 +53,17 @@ impl SealingKey {
     /// # Errors
     /// Returns an error if the secret is shorter than [`MIN_SECRET_LEN`] bytes.
     pub fn from_secret(secret: &[u8]) -> Result<Self, String> {
+        Self::derive(secret, None)
+    }
+
+    /// Like [`from_secret`](Self::from_secret), with keys that belong to `namespace`: a cookie or a
+    /// record that was sealed in one namespace cannot be opened in another, also with the same
+    /// secret. The builder uses it to keep the hosts of one application apart.
+    pub fn from_secret_in(secret: &[u8], namespace: &str) -> Result<Self, String> {
+        Self::derive(secret, Some(namespace))
+    }
+
+    fn derive(secret: &[u8], namespace: Option<&str>) -> Result<Self, String> {
         if secret.len() < MIN_SECRET_LEN {
             return Err(format!(
                 "the session secret must be at least {MIN_SECRET_LEN} bytes long"
@@ -56,8 +71,9 @@ impl SealingKey {
         }
         let salt = hkdf::Salt::new(hkdf::HKDF_SHA256, b"axum-oidc-auth login v1");
         let prk = salt.extract(secret);
+        let cookie_info = Self::info(b"cookie encryption", namespace);
         let okm = prk
-            .expand(&[b"cookie encryption"], KeyLen(32))
+            .expand(&cookie_info, KeyLen(32))
             .map_err(|_| "key derivation failed".to_string())?;
         let mut key = [0u8; 32];
         okm.fill(&mut key)
@@ -66,8 +82,9 @@ impl SealingKey {
             .map_err(|_| "failed to set up the cipher".to_string())?;
         #[cfg(feature = "sessions")]
         let index = {
+            let index_info = Self::info(b"session index", namespace);
             let okm = prk
-                .expand(&[b"session index"], KeyLen(32))
+                .expand(&index_info, KeyLen(32))
                 .map_err(|_| "key derivation failed".to_string())?;
             let mut index = [0u8; 32];
             okm.fill(&mut index)
@@ -77,6 +94,8 @@ impl SealingKey {
         Ok(Self {
             aead: Arc::new(LessSafeKey::new(key)),
             #[cfg(feature = "sessions")]
+            namespaced: namespace.is_some(),
+            #[cfg(feature = "sessions")]
             index,
         })
     }
@@ -85,6 +104,23 @@ impl SealingKey {
     /// hexadecimal. It is an HMAC-SHA256 of the value under a key derived from the secret, with
     /// its own `purpose`, so a store learns neither the `sub` nor the `sid`, and a value for one
     /// purpose is not one for another.
+    /// Whether the keys belong to a namespace. What cannot be opened with such a key may belong to
+    /// another namespace, so it must not be thrown away.
+    #[cfg(feature = "sessions")]
+    #[must_use]
+    pub fn is_namespaced(&self) -> bool {
+        self.namespaced
+    }
+
+    /// The context of a derived key: its purpose, and the namespace if there is one. The zero byte
+    /// keeps a namespace from being read as part of the purpose.
+    fn info<'a>(purpose: &'a [u8], namespace: Option<&'a str>) -> Vec<&'a [u8]> {
+        match namespace {
+            Some(namespace) => vec![purpose, &[0], namespace.as_bytes()],
+            None => vec![purpose],
+        }
+    }
+
     #[cfg(feature = "sessions")]
     #[must_use]
     pub fn index_value(&self, purpose: &str, value: &str) -> String {

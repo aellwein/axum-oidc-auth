@@ -474,6 +474,16 @@ impl LoginBuilder {
                 return None;
             }
         };
+        // The keys belong to this host, this provider and this client: a cookie or a stored session
+        // of another host cannot be opened here, also with the same secret and the same store.
+        let namespace = format!("{}\0{provider_url}\0{}", host.name, client_id.as_str());
+        config = match config.with_key_namespace(secret.expose(), &namespace) {
+            Ok(config) => config,
+            Err(error) => {
+                problems.push(label, "login", error.to_string());
+                return None;
+            }
+        };
         if let Some(secret) = client_secret {
             config = config.with_client_secret(secret.expose());
         }
