@@ -530,3 +530,114 @@ fn a_value_that_was_checked_goes_into_a_setter_without_a_second_check() {
 
     assert!(auth.is_ok());
 }
+
+// ---- the cache lifetimes of the provider --------------------------------------------------------
+
+/// A host whose token cache is off, so that every request needs the provider's data again.
+fn uncached_host(idp: &Idp, settings: impl FnOnce(HostBuilder) -> HostBuilder) -> HostBuilder {
+    settings(
+        Host::builder("api.example")
+            .provider(idp.base.as_str())
+            .bearer(|b| b.audience(CLIENT_ID).token_cache_max_ttl(Duration::ZERO)),
+    )
+}
+
+#[tokio::test]
+async fn the_configuration_cache_lifetime_is_the_one_that_was_set() {
+    let idp = Idp::start();
+    let host = uncached_host(&idp, |h| h.config_cache_ttl(Duration::ZERO));
+    let mut svc = service(&auth(host));
+    let token = idp.sign(&idp.claims(CLIENT_ID));
+
+    for _ in 0..2 {
+        assert_eq!(call(&mut svc, Some(&token)).await.status(), StatusCode::OK);
+    }
+
+    assert_eq!(idp.requests_to("/.well-known/openid-configuration"), 2);
+}
+
+#[tokio::test]
+async fn the_key_cache_lifetime_and_the_refresh_cooldown_are_the_ones_that_were_set() {
+    let token_of = |idp: &Idp| idp.sign(&idp.claims(CLIENT_ID));
+
+    // Keys that expire at once, and a cooldown that allows the download again at once.
+    let idp = Idp::start();
+    let host = uncached_host(&idp, |h| {
+        h.jwks_cache_ttl(Duration::ZERO)
+            .jwks_refresh_cooldown(Duration::ZERO)
+    });
+    let mut svc = service(&auth(host));
+    for _ in 0..2 {
+        assert_eq!(
+            call(&mut svc, Some(&token_of(&idp))).await.status(),
+            StatusCode::OK
+        );
+    }
+    assert_eq!(idp.requests_to("/jwks"), 2);
+
+    // With the default cooldown the second download is held back, and the token is refused.
+    let idp = Idp::start();
+    let host = uncached_host(&idp, |h| h.jwks_cache_ttl(Duration::ZERO));
+    let mut svc = service(&auth(host));
+    assert_eq!(
+        call(&mut svc, Some(&token_of(&idp))).await.status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        call(&mut svc, Some(&token_of(&idp))).await.status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(idp.requests_to("/jwks"), 1);
+}
+
+// ---- the service and the text of the values ------------------------------------------------------
+
+#[tokio::test]
+async fn the_service_is_ready_and_can_be_cloned() {
+    let idp = Idp::start();
+    let mut svc = service(&auth(host(&idp)));
+    std::future::poll_fn(|cx| svc.poll_ready(cx)).await.unwrap();
+    let mut copy = svc.clone();
+    let layer: BearerLayer<Claims> = auth(host(&idp)).bearer_layer().unwrap();
+    let _also_cloned = layer.clone();
+
+    let response = call(&mut copy, Some(&idp.sign(&idp.claims(CLIENT_ID)))).await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+#[test]
+fn debug_output_names_the_type_and_shows_no_cache() {
+    let idp = Idp::start();
+    let builder = OidcAuth::builder().host(host(&idp));
+    let layer_type: BearerLayer<Claims> = auth(host(&idp)).bearer_layer().unwrap();
+
+    assert!(format!("{builder:?}").starts_with("OidcAuthBuilder"));
+    assert!(format!("{:?}", auth(host(&idp))).starts_with("OidcAuth"));
+    assert!(format!("{layer_type:?}").starts_with("BearerLayer"));
+}
+
+#[test]
+fn a_problem_of_the_whole_configuration_has_no_host_in_its_text() {
+    let error = OidcAuth::builder().build().unwrap_err();
+
+    let problem = &error.problems()[0];
+    assert_eq!(problem.host(), None);
+    assert_eq!(problem.field(), "host");
+    assert!(problem.message().contains("required"));
+    assert_eq!(problem.to_string(), format!("host: {}", problem.message()));
+    assert!(error.to_string().starts_with("invalid OIDC configuration"));
+}
+
+#[test]
+fn values_show_as_the_text_they_were_made_from() {
+    let name: HostName = "App.Example:8443".parse().unwrap();
+    let url: ProviderUrl = "https://idp.example/realms/main".parse().unwrap();
+    let discovery: DiscoveryUrl = "https://idp.example/d".parse().unwrap();
+    let error = "user@app.example".parse::<HostName>().unwrap_err();
+
+    assert_eq!(name.to_string(), "app.example:8443");
+    assert_eq!(url.to_string(), "https://idp.example/realms/main");
+    assert_eq!(discovery.to_string(), "https://idp.example/d");
+    assert_eq!(error.to_string(), error.message());
+}
