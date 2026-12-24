@@ -1,7 +1,7 @@
 # One builder for both layers, with a configuration per host
 
 Status: design agreed in discussion, not implemented yet. It is a breaking change, so it ships as
-2.0.0. The open questions are at the end.
+2.0.0. The questions of the first review are answered, see "Decisions" at the end.
 
 ## Why
 
@@ -33,8 +33,9 @@ Goals:
 - An API that can grow. A new credential type, store or provider feature must fit without another
   breaking release.
 
-Non-goals for the first version: wildcard host patterns, reading `X-Forwarded-Host`, a configuration
-that changes while the server runs (the resolver trait leaves room for it), and new protocols.
+Non-goals: wildcard host patterns (a host is always named exactly), reading `X-Forwarded-Host`
+unless it is switched on explicitly, a configuration that changes while the server runs (the
+resolver trait leaves room for it), and new protocols.
 
 ## Public API
 
@@ -127,7 +128,17 @@ half-configured, which is what this design avoids.
   compared in lower case, with the default port left out. With a login, `build()` refuses a host
   that is not the host of the redirect URI: the callback has to arrive where the login started.
 - A request is matched by the authority of an absolute request URI, or else the `Host` header, and
-  never by `X-Forwarded-Host`. A header with credentials, a path or a query matches nothing.
+  by `X-Forwarded-Host` only if it is switched on (below). A value with credentials, a path or a
+  query matches nothing.
+- Hosts are named exactly. There are no wildcard patterns such as `*.app.example`: every host has
+  its own redirect URI, cookies and provider registration, so each one is declared.
+- `.trust_forwarded_host()` on `OidcAuthBuilder` is for a proxy that cannot pass the original `Host`
+  header on. It is off by default and has no implicit form: nothing enables it except this call.
+  Then the host is read from `X-Forwarded-Host` and not from `Host`. A request without that
+  header, with more than one such header, or with a comma-separated list, matches no host (the
+  proxy is expected to set one value and to overwrite what a client sent). The value still has to
+  be one of the declared hosts, so it can only choose among them. The documentation says that it
+  must only be used when the proxy is the only way to reach the application.
 - With exactly one host, the `Host` header is not looked at, as in 1.x. With several, it decides.
 - `unknown_hosts` is mandatory when there are several hosts, so the choice is visible:
   `Reject` answers every route with `400`; `PassThrough` serves login, callback, logout and
@@ -176,11 +187,10 @@ form. 1.x gets fixes only. Types that are not about configuration (`Claims`, `Se
 3. Host dispatch, `UnknownHosts`, `HostResolver`, and the per-host isolation tests.
 4. Documentation, the migration table, the examples, and the release of 2.0.0.
 
-## Open questions
+## Decisions
 
-- Wildcard host patterns such as `*.app.example`: wanted, and if so, how does a pattern map to a
-  redirect URI?
-- Should trusting `X-Forwarded-Host` be possible behind a proxy that cannot pass `Host` on, as an
-  explicit `trusted_proxy` setting on the builder?
-- One claims type per layer, or per host? Per layer is simpler and is the proposal.
-- The name `OidcAuth` for the built value.
+- **Wildcard host patterns:** not supported. Every host is named exactly.
+- **`X-Forwarded-Host`:** never read by default. `OidcAuthBuilder::trust_forwarded_host()` switches it
+  on explicitly, for proxies that cannot pass `Host` on.
+- **Claims type:** one per layer (`bearer_layer::<C>()`, `login_layer::<U>()`), not per host.
+- **Name:** `OidcAuth` is the built value.
