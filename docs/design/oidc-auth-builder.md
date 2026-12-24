@@ -1,0 +1,148 @@
+# One builder for both layers, with a configuration per host
+
+Status: design agreed in discussion, not implemented yet. It is a breaking change, so it ships as
+2.0.0. The open questions are at the end.
+
+## Why
+
+The two layers are configured in two different ways, and both have traps:
+
+- The bearer layer takes a type that the user writes, which implements `AuthenticationConfigProvider`
+  (a dozen methods, most with defaults). The login layer takes a concrete `LoginConfig`.
+- `LoginConfig::new(provider_url, client_id, redirect_uri, session_secret)` takes four values of
+  almost the same type. Swapping two of them compiles.
+- A configuration error can show up late. A bearer layer without an audience rejects every request
+  with a configuration error, when the first request comes in, not when the server starts.
+- The options are flat. `with_session_idle_timeout` is accepted without a session store, where it
+  does nothing. Methods that can fail (`new`) sit next to methods that cannot.
+- Constructors multiply with every option: `new(config)`, `with_cache(config, cache)`.
+- One configuration serves one host name. An application that is reached under several host names
+  cannot log in on more than one of them: the redirect URI is fixed, and the login cookies are bound
+  to the exact host (`__Host-`). Several host names with different providers, clients or secrets are
+  out of reach.
+
+## Goals and non-goals
+
+Goals:
+
+- One builder for both layers, because they share the provider settings (URL, discovery, issuer,
+  cache lifetimes) and the cache, and because one place to look means fewer misconfigurations.
+- A configuration per host: the relation is host, then configuration, then provider.
+- Mistakes should be impossible to write, or fail at `build()` with every problem listed, at
+  startup. Nothing should fail on the first request.
+- An API that can grow. A new credential type, store or provider feature must fit without another
+  breaking release.
+
+Non-goals for the first version: wildcard host patterns, reading `X-Forwarded-Host`, a configuration
+that changes while the server runs (the resolver trait leaves room for it), and new protocols.
+
+## Public API
+
+```rust
+let auth = OidcAuth::builder()
+    .cache(cache)                                    // optional, shared by all hosts and layers
+    .host(
+        Host::builder("app.example")
+            .provider("https://idp.example/realms/main")   // required
+            .discovery_default()                           // or .discovery_url("https://..")
+            .bearer(|b| b.audience("my-api"))              // optional: validate bearer tokens
+            .login(|l| {                                   // optional: browser login
+                l.confidential_client("my-client", client_secret)
+                    .redirect_uri("https://app.example/auth/callback")
+                    .session_secret(session_secret)
+                    .require_login(false)
+                    .session_store(store, |s| s.idle_timeout(Duration::from_secs(1800)))
+            }),
+    )
+    .host(Host::builder("www.app.example")/* the same IdP, another redirect URI */)
+    .unknown_hosts(UnknownHosts::Reject)             // or PassThrough, always explicit
+    .build()?;                                       // every problem at once
+
+let bearer = auth.bearer_layer::<Claims>()?;         // Err if no host has bearer settings
+let login = auth.login_layer::<User>()?;             // feature `login`
+```
+
+### Rules for the builder
+
+- **Setters do not fail.** Every setter takes `impl TryInto<Newtype>` and returns the builder. An
+  invalid value is recorded, and `build()` reports all of them together with the host and the field
+  (`BuildError`, `#[non_exhaustive]`). A chain is never interrupted by `?`.
+- **Newtypes for the values that look alike:** `ProviderUrl`, `ClientId`, `ClientSecret` (redacted
+  in `Debug`), `RedirectUri`, `SessionSecret` (at least 32 bytes, checked on creation), `HostName`.
+  They implement `FromStr` and `TryFrom<&str>`, so plain strings still work in the setters, and a
+  value that is built by hand cannot be put in the wrong place.
+- **Either/or options are separate methods** (`discovery_default` and `discovery_url`;
+  `public_client` and `confidential_client`; `audience` and `allow_any_audience`). Giving two
+  contradicting options is a `build()` error, not "the last one wins".
+- **Options live where they mean something.** Session timeouts, the refresh leeway and token
+  revocation are on the session store sub-builder, so they cannot be set without a store. Without
+  a store, `session(|s| s.max_age(..))` configures the cookie session. Cargo features gate the
+  methods, as now.
+- **Required values are required by `build()`:** the provider; a client and a redirect URI and a
+  secret for login; an audience (or the explicit `allow_any_audience`) for bearer; at least one of
+  bearer and login for every host.
+- **Everything else has the defaults of today.**
+
+### Hosts
+
+- `Host::builder("app.example")` names the host and port the settings belong to. The host is
+  compared in lower case, with the default port left out. With a login, `build()` refuses a host
+  that is not the host of the redirect URI: the callback has to arrive where the login started.
+- A request is matched by the authority of an absolute request URI, or else the `Host` header, and
+  never by `X-Forwarded-Host`. A header with credentials, a path or a query matches nothing.
+- With exactly one host, the `Host` header is not looked at, as in 1.x. With several, it decides.
+- `unknown_hosts` is mandatory when there are several hosts, so the choice is visible:
+  `Reject` answers every route with `400`; `PassThrough` serves login, callback, logout and
+  back-channel routes with `400` and lets every other route through without a session or claims,
+  for health probes that send the pod address as the host. Handlers behind it must use the
+  optional extractors. `.default_host(Host::builder(..))` is a third way: a configuration for every
+  host that has none.
+- Every host has its own session cookie, its own login state, its own paths and, if wanted, its own
+  provider, client and secrets. Hosts may share a store and a cache.
+
+### Extension points
+
+- **`Cache`, `SessionStore`:** the traits of 1.x stay, with their conformance kit.
+- **`HostResolver`:** `async fn resolve(&self, host: &str) -> Option<Arc<HostSettings>>`. The built map
+  is the default implementation. A custom one reads the hosts from a database. `HostSettings` is
+  `#[non_exhaustive]` and cannot be built by hand, only by `Host::builder(..).build_settings()`.
+- **New capabilities** (introspection of opaque tokens, DPoP, mTLS-bound tokens, `private_key_jwt`,
+  PAR) arrive as a sub-builder on `Host`, validated in `build()`, with their settings in
+  `HostSettings`. None of that changes an existing method.
+
+### The paths through the API
+
+The builder has to serve every combination that exists today, and the ones that are planned:
+
+- bearer only; login only with the cookie session; login with a session store; bearer and login on
+  the same host;
+- a public client and a confidential client, with Basic or Post client authentication;
+- the in-memory and the Redis caches, the in-memory and the Redis session stores;
+- one host, several hosts with one provider, several hosts with different providers;
+- planned: opaque token introspection, sender-constrained tokens, other client authentication
+  methods, a configuration that is loaded at runtime.
+
+## Migration from 1.x
+
+2.0.0 removes `AuthenticationConfigProvider` as the way to configure the layers, `LoginConfig` and the
+constructors `OidcAuthenticationLayer::new/with_cache` and `OidcLoginLayer::new/with_cache`. There is
+no compatibility layer: the changelog gets a table that shows each 1.x call next to its builder
+form. 1.x gets fixes only. Types that are not about configuration (`Claims`, `Session`,
+`OptionalSession`, `OidcError`, the cache and store traits) stay.
+
+## Plan
+
+1. The core: newtypes, `BuildError`, the provider settings, `Host` and `OidcAuth` with the bearer
+   layer. Tests for every refusal in `build()`, and a compile-fail test for what must not compile.
+2. Login and sessions on the builder, with the sub-builders for the client, the paths and the session.
+3. Host dispatch, `UnknownHosts`, `HostResolver`, and the per-host isolation tests.
+4. Documentation, the migration table, the examples, and the release of 2.0.0.
+
+## Open questions
+
+- Wildcard host patterns such as `*.app.example`: wanted, and if so, how does a pattern map to a
+  redirect URI?
+- Should trusting `X-Forwarded-Host` be possible behind a proxy that cannot pass `Host` on, as an
+  explicit `trusted_proxy` setting on the builder?
+- One claims type per layer, or per host? Per layer is simpler and is the proposal.
+- The name `OidcAuth` for the built value.
