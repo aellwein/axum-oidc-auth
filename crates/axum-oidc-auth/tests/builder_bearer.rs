@@ -367,10 +367,10 @@ fn contradicting_options_are_an_error_and_the_last_one_does_not_win() {
 }
 
 #[test]
-fn a_host_without_bearer_settings_is_refused() {
+fn a_host_without_any_settings_is_refused() {
     let error = refused(Host::builder("api.example").provider("https://idp.example"));
 
-    assert_eq!(problems(&error), [field("api.example", "bearer")]);
+    assert_eq!(problems(&error), [field("api.example", "settings")]);
 }
 
 #[test]

@@ -2,25 +2,15 @@
 
 use std::{sync::Arc, time::Duration};
 
+#[cfg(feature = "login")]
+use super::login::{HostContext, LoginBuilder};
 use super::{
     error::Problems,
     types::{DiscoveryUrl, HostName, ProviderUrl, ValueError},
 };
-use crate::config::AuthenticationConfigProvider;
-
-/// The settings that have a default, read from the trait that carries them, so that the default
-/// of a setting is written in one place only.
-struct Defaults;
-
-impl AuthenticationConfigProvider for Defaults {
-    fn get_provider_url(&self) -> String {
-        String::new()
-    }
-
-    fn get_openid_configuration_url(&self) -> Option<String> {
-        None
-    }
-}
+use crate::config::{AuthenticationConfigProvider, DefaultSettings};
+#[cfg(feature = "login")]
+use crate::login::LoginConfig;
 
 /// The entry point for the configuration of one host.
 ///
@@ -64,6 +54,8 @@ pub struct HostBuilder {
     config_cache_ttl: Option<Duration>,
     jwks_refresh_cooldown: Option<Duration>,
     bearer: Option<BearerBuilder>,
+    #[cfg(feature = "login")]
+    login: Option<LoginBuilder>,
     problems: Vec<(&'static str, String)>,
 }
 
@@ -79,6 +71,8 @@ impl HostBuilder {
             config_cache_ttl: None,
             jwks_refresh_cooldown: None,
             bearer: None,
+            #[cfg(feature = "login")]
+            login: None,
             problems: Vec::new(),
         }
     }
@@ -173,6 +167,35 @@ impl HostBuilder {
         self
     }
 
+    /// Logs users in with the browser login for this host (feature `login`). `settings` receives an
+    /// empty [`LoginBuilder`] and returns it configured. The host can have bearer settings as well.
+    ///
+    /// The host of the redirect URI has to be the name of this host, because the cookies belong to
+    /// one host.
+    ///
+    /// ```
+    /// use axum_oidc_auth::{Host, OidcAuth};
+    ///
+    /// let auth = OidcAuth::builder()
+    ///     .host(
+    ///         Host::builder("app.example")
+    ///             .provider("https://idp.example/realms/main")
+    ///             .login(|l| {
+    ///                 l.confidential_client("my-client", "client-secret")
+    ///                     .redirect_uri("https://app.example/auth/callback")
+    ///                     // At least 32 random bytes, read from a secret store in a real application.
+    ///                     .session_secret("0123456789abcdef0123456789abcdef")
+    ///             }),
+    ///     )
+    ///     .build();
+    /// assert!(auth.is_ok());
+    /// ```
+    #[cfg(feature = "login")]
+    pub fn login(mut self, settings: impl FnOnce(LoginBuilder) -> LoginBuilder) -> Self {
+        self.login = Some(settings(LoginBuilder::empty()));
+        self
+    }
+
     /// Checks the configuration and returns what the layers need, or records every problem.
     pub(crate) fn finish(self, problems: &mut Problems) -> Option<HostSettings> {
         let label = self
@@ -194,19 +217,32 @@ impl HostBuilder {
                 "discovery_default() and discovery_url() contradict each other, use one",
             );
         }
-        let Some(bearer) = self.bearer else {
-            problems.push(
-                host,
-                "bearer",
-                "the host needs bearer settings: call .bearer(..)",
-            );
-            return None;
-        };
-        let bearer = bearer.finish(host, problems);
+        let name_text = self.name.as_ref().map(HostName::as_str);
+        let has_login = self.has_login();
+        if self.bearer.is_none() && !has_login {
+            problems.push(host, "settings", Self::NEEDS_SETTINGS);
+        }
+        let bearer = self.bearer.and_then(|b| b.finish(host, problems));
+        #[cfg(feature = "login")]
+        let login = self.login.and_then(|login| {
+            login.finish(
+                &HostContext {
+                    name: name_text.unwrap_or_default(),
+                    provider_url: self.provider.as_ref().map(ProviderUrl::as_str),
+                    discovery_url: self.discovery_url.as_ref().map(DiscoveryUrl::as_str),
+                    expected_issuer: self.expected_issuer.as_deref(),
+                    jwks_cache_ttl: self.jwks_cache_ttl,
+                    config_cache_ttl: self.config_cache_ttl,
+                    jwks_refresh_cooldown: self.jwks_refresh_cooldown,
+                },
+                problems,
+            )
+        });
+        let _ = name_text;
         if problems.len() != before {
             return None;
         }
-        let defaults = Defaults;
+        let defaults = DefaultSettings;
         Some(HostSettings {
             name: self.name?,
             provider_url: self.provider?.as_str().to_string(),
@@ -221,8 +257,27 @@ impl HostBuilder {
             jwks_refresh_cooldown: self
                 .jwks_refresh_cooldown
                 .unwrap_or_else(|| defaults.get_jwks_refresh_cooldown()),
-            bearer: bearer?,
+            bearer,
+            #[cfg(feature = "login")]
+            login,
         })
+    }
+
+    #[cfg(feature = "login")]
+    const NEEDS_SETTINGS: &'static str =
+        "the host needs bearer settings or login settings: call .bearer(..) or .login(..)";
+
+    #[cfg(not(feature = "login"))]
+    const NEEDS_SETTINGS: &'static str = "the host needs bearer settings: call .bearer(..)";
+
+    #[cfg(feature = "login")]
+    fn has_login(&self) -> bool {
+        self.login.is_some()
+    }
+
+    #[cfg(not(feature = "login"))]
+    fn has_login(&self) -> bool {
+        false
     }
 }
 
@@ -308,7 +363,7 @@ impl BearerBuilder {
             audience: (!self.audiences.is_empty()).then_some(self.audiences),
             token_cache_max_ttl: self
                 .token_cache_max_ttl
-                .unwrap_or_else(|| Defaults.get_token_cache_max_ttl()),
+                .unwrap_or_else(|| DefaultSettings.get_token_cache_max_ttl()),
         })
     }
 }
@@ -323,7 +378,9 @@ pub(crate) struct HostSettings {
     jwks_cache_ttl: Duration,
     config_cache_ttl: Duration,
     jwks_refresh_cooldown: Duration,
-    pub(crate) bearer: BearerSettings,
+    pub(crate) bearer: Option<BearerSettings>,
+    #[cfg(feature = "login")]
+    pub(crate) login: Option<LoginConfig>,
 }
 
 /// The bearer settings of a host.
@@ -352,7 +409,10 @@ impl AuthenticationConfigProvider for SharedSettings {
     }
 
     fn get_token_cache_max_ttl(&self) -> Duration {
-        self.0.bearer.token_cache_max_ttl
+        self.0.bearer.as_ref().map_or_else(
+            || DefaultSettings.get_token_cache_max_ttl(),
+            |bearer| bearer.token_cache_max_ttl,
+        )
     }
 
     fn get_jwks_refresh_cooldown(&self) -> Duration {
@@ -368,10 +428,18 @@ impl AuthenticationConfigProvider for SharedSettings {
     }
 
     fn get_expected_audience(&self) -> Option<Vec<String>> {
-        self.0.bearer.audience.clone()
+        self.0
+            .bearer
+            .as_ref()
+            .and_then(|bearer| bearer.audience.clone())
     }
 
     fn allow_any_audience(&self) -> bool {
-        self.0.bearer.audience.is_none()
+        // A host without bearer settings has no bearer layer, so this is only read for hosts that
+        // have them.
+        self.0
+            .bearer
+            .as_ref()
+            .is_some_and(|bearer| bearer.audience.is_none())
     }
 }

@@ -87,7 +87,9 @@ mod stored;
 mod token_endpoint;
 mod userinfo;
 
+pub(crate) use config::is_reserved_authorization_param;
 pub use config::{ClientAuth, LoginConfig};
+pub(crate) use crypto::SealingKey;
 pub use layer::{OidcLoginLayer, OidcLoginService};
 #[cfg(feature = "sessions")]
 pub use session::{AccessTokenError, RefreshFailure};

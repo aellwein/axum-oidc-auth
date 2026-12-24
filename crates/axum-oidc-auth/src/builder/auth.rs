@@ -8,6 +8,8 @@ use super::{
     layer::BearerLayer,
 };
 use crate::cache::{Cache, InMemoryCache};
+#[cfg(feature = "login")]
+use crate::login::OidcLoginLayer;
 
 /// Builds [`OidcAuth`], the configuration of every layer of an application.
 ///
@@ -126,7 +128,7 @@ impl OidcAuth {
     /// # Errors
     /// Returns a [`BuildError`] if no host has bearer settings.
     pub fn bearer_layer<T>(&self) -> Result<BearerLayer<T>, BuildError> {
-        let Some(settings) = self.inner.hosts.first() else {
+        let Some(settings) = self.inner.hosts.iter().find(|host| host.0.bearer.is_some()) else {
             return Err(BuildError::single(
                 None,
                 "bearer",
@@ -135,6 +137,31 @@ impl OidcAuth {
         };
         Ok(BearerLayer::new(
             settings.clone(),
+            Arc::clone(&self.inner.cache),
+        ))
+    }
+
+    /// The layer that logs users in with the browser login, with claims of type `T` (feature
+    /// `login`). It shares the cache of this `OidcAuth` with the other layers.
+    ///
+    /// # Errors
+    /// Returns a [`BuildError`] if no host has login settings.
+    #[cfg(feature = "login")]
+    pub fn login_layer<T>(&self) -> Result<OidcLoginLayer<T>, BuildError> {
+        let Some(config) = self
+            .inner
+            .hosts
+            .iter()
+            .find_map(|host| host.0.login.as_ref())
+        else {
+            return Err(BuildError::single(
+                None,
+                "login",
+                "no host has login settings",
+            ));
+        };
+        Ok(OidcLoginLayer::with_cache(
+            config.clone(),
             Arc::clone(&self.inner.cache),
         ))
     }

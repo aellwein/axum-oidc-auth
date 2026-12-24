@@ -65,13 +65,14 @@ let login = auth.login_layer::<User>()?;             // feature `login`
 
 ### The builder types
 
-| Type              | Created by                                 | Example closure              |
-|-------------------|--------------------------------------------|------------------------------|
-| `OidcAuthBuilder` | `OidcAuth::builder()`                      |                              |
-| `HostBuilder`     | `Host::builder("app.example")`             |                              |
-| `BearerBuilder`   | `HostBuilder::bearer`                      | `\|b\| b.audience("my-api")` |
-| `LoginBuilder`    | `HostBuilder::login`                       | `\|l\| l.redirect_uri(..)`   |
-| `SessionBuilder`  | `LoginBuilder::session`, `::session_store` | `\|s\| s.idle_timeout(..)`   |
+| Type                   | Created by                     | Example closure              |
+|------------------------|--------------------------------|------------------------------|
+| `OidcAuthBuilder`      | `OidcAuth::builder()`          |                              |
+| `HostBuilder`          | `Host::builder("app.example")` |                              |
+| `BearerBuilder`        | `HostBuilder::bearer`          | `\|b\| b.audience("my-api")` |
+| `LoginBuilder`         | `HostBuilder::login`           | `\|l\| l.redirect_uri(..)`   |
+| `SessionBuilder`       | `LoginBuilder::session`        | `\|s\| s.max_age(..)`        |
+| `StoredSessionBuilder` | `LoginBuilder::session_store`  | `\|s\| s.idle_timeout(..)`   |
 
 A sub-builder takes its closure by value and returns it:
 
@@ -85,7 +86,7 @@ impl LoginBuilder {
     pub fn session_store(
         self,
         store: Arc<dyn SessionStore>,
-        f: impl FnOnce(SessionBuilder) -> SessionBuilder,
+        f: impl FnOnce(StoredSessionBuilder) -> StoredSessionBuilder,
     ) -> Self;                                                                  // feature `sessions`
 }
 ```
@@ -115,9 +116,10 @@ half-configured, which is what this design avoids.
   `public_client` and `confidential_client`; `audience` and `allow_any_audience`). Giving two
   contradicting options is a `build()` error, not "the last one wins".
 - **Options live where they mean something.** Session timeouts, the refresh leeway and token
-  revocation are on the session store sub-builder, so they cannot be set without a store. Without
-  a store, `session(|s| s.max_age(..))` configures the cookie session. Cargo features gate the
-  methods, as now.
+  revocation are on `StoredSessionBuilder`, a type of its own, so they cannot be set without a
+  store: a `compile_fail` test shows that `SessionBuilder`, which configures the cookie session
+  with `session(|s| s.max_age(..))`, has no `idle_timeout`. Using both `session` and `session_store`
+  is an error. Cargo features gate the methods, as now.
 - **Required values are required by `build()`:** the provider; a client and a redirect URI and a
   secret for login; an audience (or the explicit `allow_any_audience`) for bearer; at least one of
   bearer and login for every host.

@@ -5,7 +5,10 @@ use std::time::Duration;
 #[cfg(feature = "sessions")]
 use std::sync::Arc;
 
-use crate::{OidcError, config::AuthenticationConfigProvider};
+use crate::{
+    OidcError,
+    config::{AuthenticationConfigProvider, DefaultSettings},
+};
 
 use super::crypto::SealingKey;
 #[cfg(feature = "sessions")]
@@ -64,6 +67,9 @@ pub struct LoginConfig {
     pub(super) scopes: Vec<String>,
     pub(super) authorization_params: Vec<(String, String)>,
     pub(super) key: SealingKey,
+    jwks_cache_ttl: Option<Duration>,
+    config_cache_ttl: Option<Duration>,
+    jwks_refresh_cooldown: Option<Duration>,
     session_max_age: Option<Duration>,
     #[cfg(feature = "sessions")]
     pub(super) session_idle_timeout: Duration,
@@ -177,6 +183,9 @@ impl LoginConfig {
             scopes: ["openid", "profile", "email"].map(String::from).to_vec(),
             authorization_params: Vec::new(),
             key,
+            jwks_cache_ttl: None,
+            config_cache_ttl: None,
+            jwks_refresh_cooldown: None,
             session_max_age: None,
             #[cfg(feature = "sessions")]
             session_idle_timeout: DEFAULT_SESSION_IDLE_TIMEOUT,
@@ -429,6 +438,20 @@ impl LoginConfig {
         self
     }
 
+    /// Sets the cache lifetimes of the provider's keys and configuration, for the builder. `None`
+    /// keeps the default.
+    pub(crate) fn with_provider_cache(
+        mut self,
+        jwks_cache_ttl: Option<Duration>,
+        config_cache_ttl: Option<Duration>,
+        jwks_refresh_cooldown: Option<Duration>,
+    ) -> Self {
+        self.jwks_cache_ttl = jwks_cache_ttl;
+        self.config_cache_ttl = config_cache_ttl;
+        self.jwks_refresh_cooldown = jwks_refresh_cooldown;
+        self
+    }
+
     /// Sets the issuer that ID tokens must carry. See
     /// [`AuthenticationConfigProvider::get_expected_issuer`].
     #[must_use]
@@ -488,6 +511,26 @@ impl AuthenticationConfigProvider for LoginConfig {
     fn get_expected_audience(&self) -> Option<Vec<String>> {
         Some(vec![self.client_id.clone()])
     }
+
+    fn get_jwks_cache_ttl(&self) -> Duration {
+        self.jwks_cache_ttl
+            .unwrap_or_else(|| DefaultSettings.get_jwks_cache_ttl())
+    }
+
+    fn get_config_cache_ttl(&self) -> Duration {
+        self.config_cache_ttl
+            .unwrap_or_else(|| DefaultSettings.get_config_cache_ttl())
+    }
+
+    fn get_jwks_refresh_cooldown(&self) -> Duration {
+        self.jwks_refresh_cooldown
+            .unwrap_or_else(|| DefaultSettings.get_jwks_refresh_cooldown())
+    }
+}
+
+/// Whether the flow sets the authorization parameter `name` itself, so that it cannot be added.
+pub(crate) fn is_reserved_authorization_param(name: &str) -> bool {
+    RESERVED_AUTHORIZATION_PARAMS.contains(&name)
 }
 
 #[cfg(test)]

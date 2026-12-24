@@ -47,10 +47,18 @@ mod auth;
 mod error;
 mod host;
 mod layer;
+#[cfg(feature = "login")]
+mod login;
 mod types;
 
 pub use auth::{OidcAuth, OidcAuthBuilder};
 pub use error::{BuildError, BuildProblem};
 pub use host::{BearerBuilder, Host, HostBuilder};
 pub use layer::{BearerLayer, BearerService};
+#[cfg(feature = "sessions")]
+pub use login::StoredSessionBuilder;
+#[cfg(feature = "login")]
+pub use login::{LoginBuilder, SessionBuilder};
+#[cfg(feature = "login")]
+pub use types::{ClientId, ClientSecret, RedirectUri, SessionSecret};
 pub use types::{DiscoveryUrl, HostName, ProviderUrl, ValueError};

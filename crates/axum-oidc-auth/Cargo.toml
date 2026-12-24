@@ -56,6 +56,14 @@ name = "login_flow"
 required-features = ["login"]
 
 [[test]]
+name = "builder_login"
+required-features = ["login"]
+
+[[test]]
+name = "builder_sessions"
+required-features = ["sessions"]
+
+[[test]]
 name = "session_store"
 required-features = ["store-conformance"]
 
