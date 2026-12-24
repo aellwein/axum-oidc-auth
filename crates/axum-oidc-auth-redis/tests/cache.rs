@@ -22,9 +22,7 @@ use axum_core::{
     extract::Request,
     response::{IntoResponse, Response},
 };
-use axum_oidc_auth::{
-    AuthenticationConfigProvider, Cache, Claims, OidcAuthenticationLayer, OidcAuthenticationService,
-};
+use axum_oidc_auth::{Cache, Claims, Host, OidcAuth, builder::BearerService};
 use axum_oidc_auth_redis::RedisCache;
 use common::{CLIENT_ID, Idp};
 use http::{StatusCode, header};
@@ -246,28 +244,8 @@ async fn two_instances_with_one_prefix_share_their_entries() {
 
 // ---- two bearer layers that share the cache -----------------------------------------------------
 
-#[derive(Clone)]
-struct Config {
-    provider_url: String,
-}
-
-impl AuthenticationConfigProvider for Config {
-    fn get_provider_url(&self) -> String {
-        self.provider_url.clone()
-    }
-
-    fn get_openid_configuration_url(&self) -> Option<String> {
-        None
-    }
-
-    fn get_expected_audience(&self) -> Option<Vec<String>> {
-        Some(vec![CLIENT_ID.to_string()])
-    }
-}
-
-type Service200 = OidcAuthenticationService<
+type Service200 = BearerService<
     tower::util::ServiceFn<fn(Request) -> std::future::Ready<Result<Response, Infallible>>>,
-    Config,
     Claims,
 >;
 
@@ -276,13 +254,17 @@ fn ok(_: Request) -> std::future::Ready<Result<Response, Infallible>> {
 }
 
 fn instance(idp: &Idp, cache: RedisCache) -> Service200 {
-    OidcAuthenticationLayer::<Config, Claims>::with_cache(
-        Config {
-            provider_url: idp.base.clone(),
-        },
-        Arc::new(cache),
-    )
-    .layer(service_fn(ok as fn(Request) -> _))
+    let host = Host::builder("api.example")
+        .provider(idp.base.as_str())
+        .bearer(|b| b.audience(CLIENT_ID));
+    OidcAuth::builder()
+        .cache(Arc::new(cache))
+        .host(host)
+        .build()
+        .unwrap()
+        .bearer_layer::<Claims>()
+        .unwrap()
+        .layer(service_fn(ok as fn(Request) -> _))
 }
 
 async fn get(svc: &mut Service200, token: &str) -> StatusCode {

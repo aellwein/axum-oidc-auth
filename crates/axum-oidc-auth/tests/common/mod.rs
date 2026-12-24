@@ -95,6 +95,15 @@ pub struct IdpState {
     pub token_requests: Vec<String>,
     /// The path of every request the provider received.
     pub requests: Vec<String>,
+    /// Keys of the discovery document that the provider leaves out, for example
+    /// `token_endpoint`.
+    pub without_endpoints: Vec<String>,
+    /// Answer the login without an ID token.
+    pub omit_id_token: bool,
+    /// Claims that the ID token of a login leaves out, for example `sub`.
+    pub drop_claims: Vec<String>,
+    /// Claims that the ID token of a login has in addition, or with another value.
+    pub extra_claims: Vec<(String, serde_json::Value)>,
 }
 
 pub struct Idp {
@@ -206,7 +215,11 @@ impl Idp {
                 shared.lock().unwrap().requests.push(path.clone());
                 match path.as_str() {
                     "/.well-known/openid-configuration" => {
-                        respond(&mut stream, "200 OK", &discovery);
+                        let mut doc: serde_json::Value = serde_json::from_str(&discovery).unwrap();
+                        for key in &shared.lock().unwrap().without_endpoints {
+                            doc.as_object_mut().unwrap().remove(key);
+                        }
+                        respond(&mut stream, "200 OK", &doc.to_string());
                     }
                     "/jwks" => respond(&mut stream, "200 OK", &jwks),
                     "/userinfo" => {
@@ -351,6 +364,12 @@ impl Idp {
                         if let Some(sid) = state.sid.clone() {
                             claims["sid"] = sid.into();
                         }
+                        for name in &state.drop_claims {
+                            claims.as_object_mut().unwrap().remove(name);
+                        }
+                        for (name, value) in &state.extra_claims {
+                            claims[name.as_str()] = value.clone();
+                        }
                         match state.at_hash {
                             AtHash::Absent => {}
                             AtHash::Correct => claims["at_hash"] = at_hash_of(&access_token).into(),
@@ -362,10 +381,10 @@ impl Idp {
                             &signer.0
                         };
                         let id_token = sign_es256(key, &claims);
-                        let mut body = serde_json::json!({
-                            "id_token": id_token,
-                            "token_type": "Bearer",
-                        });
+                        let mut body = serde_json::json!({ "token_type": "Bearer" });
+                        if !state.omit_id_token {
+                            body["id_token"] = id_token.into();
+                        }
                         if !state.omit_access_token {
                             body["access_token"] = access_token.into();
                         }

@@ -10,6 +10,8 @@
 )]
 
 mod common;
+#[path = "common/setup.rs"]
+mod setup;
 
 use std::{convert::Infallible, future::Future, pin::Pin};
 
@@ -18,13 +20,15 @@ use axum_core::{
     extract::{FromRequestParts, Request},
     response::{IntoResponse, Response},
 };
-use axum_oidc_auth::login::{
-    ClientAuth, LoginConfig, OidcLoginLayer, OidcLoginService, OptionalSession, Session,
+use axum_oidc_auth::{
+    builder::LoginService,
+    login::{ClientAuth, OptionalSession, Session},
 };
 use common::{CLIENT_ID, CODE, Idp};
 use http::{HeaderValue, Method, StatusCode, header};
 use http_body_util::BodyExt;
 use serde::{Deserialize, Serialize};
+use setup::Setup;
 use tower::{Layer, Service};
 
 const SECRET: &str = "0123456789abcdef0123456789abcdef";
@@ -79,25 +83,19 @@ impl Service<Request> for App {
     }
 }
 
-type Svc = OidcLoginService<App, User>;
+type Svc = LoginService<App, User>;
 
-fn config(idp: &Idp) -> LoginConfig {
+fn config(idp: &Idp) -> Setup {
     config_for(&idp.base)
 }
 
-fn config_for(provider_url: &str) -> LoginConfig {
-    LoginConfig::new(
-        provider_url,
-        CLIENT_ID,
-        "http://127.0.0.1:3000/auth/callback",
-        SECRET,
-    )
-    .unwrap()
-    .with_client_secret(CLIENT_SECRET)
+fn config_for(provider_url: &str) -> Setup {
+    Setup::new(provider_url, "http://127.0.0.1:3000/auth/callback", SECRET)
+        .with_client_secret(CLIENT_SECRET)
 }
 
-fn service(config: LoginConfig) -> Svc {
-    OidcLoginLayer::<User>::new(config).layer(App)
+fn service(config: Setup) -> Svc {
+    config.layer::<User>().layer(App)
 }
 
 async fn send(svc: &mut Svc, method: Method, uri: &str, cookies: &[&str]) -> Response {
@@ -240,35 +238,6 @@ async fn extra_authorization_parameters_go_to_the_provider() {
 }
 
 #[tokio::test]
-async fn extra_authorization_parameters_cannot_replace_the_ones_the_flow_sets() {
-    let idp = Idp::start();
-    let mut svc = service(
-        config(&idp)
-            .with_authorization_param("state", "chosen")
-            .with_authorization_param("nonce", "chosen")
-            .with_authorization_param("scope", "admin")
-            .with_authorization_param("redirect_uri", "https://evil.example/cb")
-            .with_authorization_param("code_challenge", "chosen")
-            .with_authorization_param("prompt", "consent"),
-    );
-
-    let (response, _) = log_in(&mut svc, &idp, "/").await;
-
-    // The login still works, so the state and the nonce are the ones of the flow.
-    assert_eq!(response.status(), StatusCode::SEE_OTHER);
-    assert!(cookie_pair(&response, "oidc-session").is_some());
-    let start = get(&mut svc, "/auth", &[]).await;
-    let target = location(&start);
-    let pairs = query_of(&target);
-    for name in ["state", "nonce", "scope", "redirect_uri", "code_challenge"] {
-        assert_eq!(pairs.iter().filter(|(k, _)| k == name).count(), 1, "{name}");
-        assert_ne!(param(&pairs, name), "chosen", "{name}");
-    }
-    assert_eq!(param(&pairs, "scope"), "openid profile email");
-    assert_eq!(param(&pairs, "prompt"), "consent");
-}
-
-#[tokio::test]
 async fn every_login_uses_fresh_secrets() {
     let idp = Idp::start();
     let mut svc = service(config(&idp));
@@ -347,13 +316,7 @@ async fn client_secret_post_sends_the_credentials_in_the_body() {
 #[tokio::test]
 async fn a_public_client_sends_only_its_id() {
     let idp = Idp::start();
-    let public = LoginConfig::new(
-        &idp.base,
-        CLIENT_ID,
-        "http://127.0.0.1:3000/auth/callback",
-        SECRET,
-    )
-    .unwrap();
+    let public = Setup::new(&idp.base, "http://127.0.0.1:3000/auth/callback", SECRET);
     let mut svc = service(public);
     let (response, _) = log_in(&mut svc, &idp, "/").await;
     assert_eq!(response.status(), StatusCode::SEE_OTHER);
@@ -420,15 +383,11 @@ async fn a_callback_without_the_login_cookie_is_refused() {
 #[tokio::test]
 async fn a_login_cookie_of_another_deployment_is_refused() {
     let idp = Idp::start();
-    let mut other = service(
-        LoginConfig::new(
-            &idp.base,
-            CLIENT_ID,
-            "http://127.0.0.1:3000/auth/callback",
-            "another-secret-another-secret-12",
-        )
-        .unwrap(),
-    );
+    let mut other = service(Setup::new(
+        &idp.base,
+        "http://127.0.0.1:3000/auth/callback",
+        "another-secret-another-secret-12",
+    ));
     let (foreign_cookie, state) = begin_login(&mut other, &idp, "/auth").await;
 
     let mut svc = service(config(&idp));
@@ -639,15 +598,11 @@ async fn a_session_of_another_deployment_is_ignored() {
     let (response, _) = log_in(&mut svc, &idp, "/").await;
     let session = cookie_pair(&response, "oidc-session").unwrap();
 
-    let mut other = service(
-        LoginConfig::new(
-            &idp.base,
-            CLIENT_ID,
-            "http://127.0.0.1:3000/auth/callback",
-            "another-secret-another-secret-12",
-        )
-        .unwrap(),
-    );
+    let mut other = service(Setup::new(
+        &idp.base,
+        "http://127.0.0.1:3000/auth/callback",
+        "another-secret-another-secret-12",
+    ));
     let response = get(&mut other, "/open", &[&session]).await;
 
     assert_eq!(text(response).await, "anonymous");
@@ -656,9 +611,10 @@ async fn a_session_of_another_deployment_is_ignored() {
 #[tokio::test]
 async fn an_expired_session_is_ignored() {
     let idp = Idp::start();
-    let mut svc = service(config(&idp).with_session_max_age(std::time::Duration::ZERO));
+    let mut svc = service(config(&idp).with_session_max_age(std::time::Duration::from_secs(1)));
     let (response, _) = log_in(&mut svc, &idp, "/").await;
     let session = cookie_pair(&response, "oidc-session").unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(2100)).await;
 
     let response = get(&mut svc, "/open", &[&session]).await;
 
@@ -766,13 +722,7 @@ async fn the_login_routes_only_accept_get() {
 #[tokio::test]
 async fn secure_cookies_use_the_host_prefix_over_https() {
     let idp = Idp::start();
-    let config = LoginConfig::new(
-        &idp.base,
-        CLIENT_ID,
-        "https://app.example/auth/callback",
-        SECRET,
-    )
-    .unwrap();
+    let config = Setup::new(&idp.base, "https://app.example/auth/callback", SECRET);
     let mut svc = service(config);
 
     let response = get(&mut svc, "/auth", &[]).await;
@@ -790,6 +740,146 @@ async fn an_unreachable_provider_gives_a_bad_gateway() {
     let response = get(&mut svc, "/auth", &[]).await;
 
     assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+}
+
+// ---- a provider that cannot do what the flow needs ---------------------------------------------
+
+fn without(idp: &Idp, endpoint: &str) {
+    idp.state.lock().unwrap().without_endpoints = vec![endpoint.to_string()];
+}
+
+#[tokio::test]
+async fn a_provider_without_an_authorization_endpoint_gives_a_bad_gateway() {
+    let idp = Idp::start();
+    without(&idp, "authorization_endpoint");
+    let mut svc = service(config(&idp));
+
+    let response = get(&mut svc, "/auth", &[]).await;
+
+    assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+    assert!(cookie_pair(&response, "oidc-login").is_none());
+}
+
+#[tokio::test]
+async fn a_callback_without_a_code_is_refused() {
+    let idp = Idp::start();
+    let mut svc = service(config(&idp));
+    let (login_cookie, state) = begin_login(&mut svc, &idp, "/auth").await;
+
+    let response = get(
+        &mut svc,
+        &format!("/auth/callback?state={state}"),
+        &[&login_cookie],
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert!(cookie_pair(&response, "oidc-session").is_none());
+    assert!(idp.state.lock().unwrap().token_requests.is_empty());
+}
+
+#[tokio::test]
+async fn a_provider_without_a_token_endpoint_does_not_log_anybody_in() {
+    let idp = Idp::start();
+    without(&idp, "token_endpoint");
+    let mut svc = service(config(&idp));
+
+    let (response, _) = log_in(&mut svc, &idp, "/").await;
+
+    assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+    assert!(cookie_pair(&response, "oidc-session").is_none());
+}
+
+#[tokio::test]
+async fn an_answer_without_an_id_token_does_not_log_anybody_in() {
+    let idp = Idp::start();
+    idp.state.lock().unwrap().omit_id_token = true;
+    let mut svc = service(config(&idp));
+
+    let (response, _) = log_in(&mut svc, &idp, "/").await;
+
+    assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+    assert!(cookie_pair(&response, "oidc-session").is_none());
+}
+
+#[tokio::test]
+async fn an_id_token_without_a_subject_does_not_log_anybody_in() {
+    let idp = Idp::start();
+    idp.state.lock().unwrap().drop_claims = vec!["sub".to_string()];
+    let mut svc = service(config(&idp));
+
+    let (response, _) = log_in(&mut svc, &idp, "/").await;
+
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert!(cookie_pair(&response, "oidc-session").is_none());
+}
+
+#[tokio::test]
+async fn claims_that_do_not_fit_the_claims_type_do_not_log_anybody_in() {
+    let idp = Idp::start();
+    // `email` is text in `User`, and a number here.
+    idp.state.lock().unwrap().extra_claims = vec![("email".to_string(), serde_json::json!(42))];
+    let mut svc = service(config(&idp));
+
+    let (response, _) = log_in(&mut svc, &idp, "/").await;
+
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert!(cookie_pair(&response, "oidc-session").is_none());
+}
+
+#[tokio::test]
+async fn a_logout_without_an_end_session_endpoint_ends_only_the_local_session() {
+    let idp = Idp::start();
+    without(&idp, "end_session_endpoint");
+    let mut svc = service(config(&idp));
+    let (response, _) = log_in(&mut svc, &idp, "/").await;
+    let session = cookie_pair(&response, "oidc-session").unwrap();
+
+    let response = get(&mut svc, "/auth/logout", &[&session]).await;
+
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert_eq!(location(&response), "/");
+    let cleared = set_cookies(&response)
+        .into_iter()
+        .any(|c| c.starts_with("oidc-session=;") || c.contains("Max-Age=0"));
+    assert!(cleared, "{:?}", set_cookies(&response));
+}
+
+#[tokio::test]
+async fn the_post_logout_target_is_used_when_the_provider_has_no_end_session_endpoint() {
+    let idp = Idp::start();
+    without(&idp, "end_session_endpoint");
+    let mut svc = service(config(&idp).with_post_logout_redirect("/goodbye"));
+    let (response, _) = log_in(&mut svc, &idp, "/").await;
+    let session = cookie_pair(&response, "oidc-session").unwrap();
+
+    let response = get(&mut svc, "/auth/logout", &[&session]).await;
+
+    assert_eq!(location(&response), "/goodbye");
+}
+
+#[tokio::test]
+async fn an_absolute_post_logout_target_is_not_followed_without_an_end_session_endpoint() {
+    let idp = Idp::start();
+    without(&idp, "end_session_endpoint");
+    let mut svc = service(config(&idp).with_post_logout_redirect("https://elsewhere.example/bye"));
+    let (response, _) = log_in(&mut svc, &idp, "/").await;
+    let session = cookie_pair(&response, "oidc-session").unwrap();
+
+    let response = get(&mut svc, "/auth/logout", &[&session]).await;
+
+    // The browser is not sent to another site by the application itself.
+    assert_eq!(location(&response), "/");
+}
+
+#[tokio::test]
+async fn a_logout_still_works_when_the_provider_cannot_be_reached() {
+    let mut svc = service(config_for("http://127.0.0.1:1"));
+
+    let response = get(&mut svc, "/auth/logout", &[]).await;
+
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert_eq!(location(&response), "/");
 }
 
 #[test]

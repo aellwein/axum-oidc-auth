@@ -22,7 +22,7 @@ use axum_core::{
     extract::{FromRequestParts, Request},
     response::{IntoResponse, Response},
 };
-use axum_oidc_auth::login::{LoginConfig, OidcLoginLayer, OidcLoginService, Session};
+use axum_oidc_auth::{Host, OidcAuth, builder::LoginService, login::Session};
 use axum_oidc_auth_redis::RedisSessionStore;
 use common::{CLIENT_ID, CODE, Idp};
 use http::{Method, StatusCode, header};
@@ -74,20 +74,25 @@ impl Service<Request> for App {
     }
 }
 
-type Svc = OidcLoginService<App, User>;
+type Svc = LoginService<App, User>;
 
 /// An instance of the application: its own layer, and the store that all instances share.
 fn instance(idp: &Idp, store: &RedisSessionStore) -> Svc {
-    let config = LoginConfig::new(
-        &idp.base,
-        CLIENT_ID,
-        "http://127.0.0.1:3000/auth/callback",
-        SECRET,
-    )
-    .unwrap()
-    .with_client_secret("client-secret-for-tests")
-    .with_session_store(Arc::new(store.clone()));
-    OidcLoginLayer::<User>::new(config).layer(App)
+    let host = Host::builder("127.0.0.1:3000")
+        .provider(idp.base.as_str())
+        .login(|l| {
+            l.confidential_client(CLIENT_ID, "client-secret-for-tests")
+                .redirect_uri("http://127.0.0.1:3000/auth/callback")
+                .session_secret(SECRET)
+                .session_store(Arc::new(store.clone()), |s| s)
+        });
+    OidcAuth::builder()
+        .host(host)
+        .build()
+        .unwrap()
+        .login_layer::<User>()
+        .unwrap()
+        .layer(App)
 }
 
 async fn get(svc: &mut Svc, uri: &str, cookie: Option<&str>) -> Response {

@@ -11,6 +11,8 @@
 #![allow(dead_code)]
 
 mod common;
+#[path = "common/setup.rs"]
+mod setup;
 
 use std::{
     convert::Infallible,
@@ -29,14 +31,16 @@ use axum_core::{
     extract::{FromRequestParts, Request},
     response::{IntoResponse, Response},
 };
+use axum_oidc_auth::builder::LoginService;
 use axum_oidc_auth::login::{
-    InMemorySessionStore, LoginConfig, NewSession, OidcLoginLayer, OidcLoginService,
-    ReplaceOutcome, Session, SessionStore, StoreError, StoreFuture, StoredSession,
+    InMemorySessionStore, NewSession, ReplaceOutcome, Session, SessionStore, StoreError,
+    StoreFuture, StoredSession,
 };
-use common::{AtHash, CLIENT_ID, CODE, Idp};
+use common::{AtHash, CODE, Idp};
 use http::{Method, StatusCode, header};
 use http_body_util::BodyExt;
 use serde::{Deserialize, Serialize};
+use setup::Setup;
 use sha2::{Digest, Sha256};
 use tower::{Layer, Service};
 
@@ -94,25 +98,19 @@ impl Service<Request> for App {
     }
 }
 
-type Svc = OidcLoginService<App, User>;
+type Svc = LoginService<App, User>;
 
-fn config_for(idp: &Idp) -> LoginConfig {
-    LoginConfig::new(
-        &idp.base,
-        CLIENT_ID,
-        "http://127.0.0.1:3000/auth/callback",
-        SECRET,
-    )
-    .unwrap()
-    .with_client_secret(CLIENT_SECRET)
+fn config_for(idp: &Idp) -> Setup {
+    Setup::new(&idp.base, "http://127.0.0.1:3000/auth/callback", SECRET)
+        .with_client_secret(CLIENT_SECRET)
 }
 
-fn store_config(idp: &Idp, store: &Arc<InMemorySessionStore>) -> LoginConfig {
+fn store_config(idp: &Idp, store: &Arc<InMemorySessionStore>) -> Setup {
     config_for(idp).with_session_store(store.clone())
 }
 
-fn service(config: LoginConfig) -> Svc {
-    OidcLoginLayer::<User>::new(config).layer(App)
+fn service(config: Setup) -> Svc {
+    config.layer::<User>().layer(App)
 }
 
 async fn get(svc: &mut Svc, uri: &str, cookies: &[&str]) -> Response {
@@ -907,7 +905,7 @@ async fn a_store_that_cannot_write_the_refresh_still_serves_the_request() {
 
 // ---- the userinfo endpoint -----------------------------------------------------------------
 
-fn userinfo_config(idp: &Idp, store: &Arc<InMemorySessionStore>) -> LoginConfig {
+fn userinfo_config(idp: &Idp, store: &Arc<InMemorySessionStore>) -> Setup {
     store_config(idp, store).with_userinfo(true)
 }
 

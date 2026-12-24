@@ -11,6 +11,8 @@
 #![allow(dead_code)]
 
 mod common;
+#[path = "common/setup.rs"]
+mod setup;
 
 use std::{
     convert::Infallible,
@@ -28,15 +30,17 @@ use axum_core::{
     extract::{FromRequestParts, Request},
     response::{IntoResponse, Response},
 };
+use axum_oidc_auth::builder::LoginService;
 use axum_oidc_auth::login::{
-    InMemorySessionStore, LoginConfig, NewSession, OidcLoginLayer, OidcLoginService,
-    ReplaceOutcome, Session, SessionStore, StoreError, StoreFuture, StoredSession,
+    InMemorySessionStore, NewSession, ReplaceOutcome, Session, SessionStore, StoreError,
+    StoreFuture, StoredSession,
 };
 use common::{CLIENT_ID, CODE, Idp, now};
 use http::{Method, StatusCode, header};
 use http_body_util::BodyExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use setup::Setup;
 use tower::{Layer, Service};
 
 const SECRET: &str = "0123456789abcdef0123456789abcdef";
@@ -77,21 +81,15 @@ impl Service<Request> for App {
     }
 }
 
-type Svc = OidcLoginService<App, User>;
+type Svc = LoginService<App, User>;
 
-fn config_for(idp: &Idp) -> LoginConfig {
-    LoginConfig::new(
-        &idp.base,
-        CLIENT_ID,
-        "http://127.0.0.1:3000/auth/callback",
-        SECRET,
-    )
-    .unwrap()
-    .with_client_secret("client-secret-for-tests")
+fn config_for(idp: &Idp) -> Setup {
+    Setup::new(&idp.base, "http://127.0.0.1:3000/auth/callback", SECRET)
+        .with_client_secret("client-secret-for-tests")
 }
 
-fn service(config: LoginConfig) -> Svc {
-    OidcLoginLayer::<User>::new(config).layer(App)
+fn service(config: Setup) -> Svc {
+    config.layer::<User>().layer(App)
 }
 
 fn store_service(idp: &Idp) -> (Svc, Arc<InMemorySessionStore>) {
@@ -297,13 +295,11 @@ async fn the_index_values_depend_on_the_secret_of_the_application() {
     let store = Arc::new(InMemorySessionStore::new());
     let mut svc = service(config_for(&idp).with_session_store(store.clone()));
     let cookie = log_in(&mut svc, &idp, "user-1", Some("sid-1")).await;
-    let other_config = LoginConfig::new(
+    let other_config = Setup::new(
         &idp.base,
-        CLIENT_ID,
         "http://127.0.0.1:3000/auth/callback",
         "another-secret-another-secret-12",
     )
-    .unwrap()
     .with_session_store(store);
     let mut other = service(other_config);
 
