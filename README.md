@@ -67,6 +67,9 @@ The audience is required. For users who log in with a browser, enable the `login
 
 ## Documentation
 
+- [The builder](https://github.com/aellwein/axum-oidc-auth/blob/main/docs/builder.md): the 2.0 way to configure bearer, login and sessions,
+  and to serve several hosts from one application. It is on `main`, and not in a release yet.
+- [Migrating from 1.x](https://github.com/aellwein/axum-oidc-auth/blob/main/docs/migration.md): where each 1.x call is in the builder.
 - [Bearer token validation](https://github.com/aellwein/axum-oidc-auth/blob/main/docs/bearer-tokens.md): usage, custom claims, issuer, audience and
   configuration.
 - [Browser login](https://github.com/aellwein/axum-oidc-auth/blob/main/docs/login.md): the `login` feature, how it is secured, server-side sessions and

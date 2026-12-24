@@ -14,6 +14,12 @@
 //! - **Browser login** (cargo feature `login`): authorization code flow with PKCE and encrypted
 //!   session cookies, see the `login` module
 //!
+//! # The builder
+//!
+//! [`OidcAuth::builder`] configures the bearer layer, the login and the sessions in one place, for
+//! one host or for several, and `build()` reports every problem in the configuration at once. See
+//! the [`builder`] module.
+//!
 //! # Cargo features
 //!
 //! | Feature | Default | What it adds                                                          |
