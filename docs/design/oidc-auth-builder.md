@@ -56,7 +56,7 @@ let auth = OidcAuth::builder()
             }),
     )
     .host(Host::builder("www.app.example")/* the same IdP, another redirect URI */)
-    .unknown_hosts(UnknownHosts::Reject)             // or PassThrough, always explicit
+    .unknown_hosts(UnknownHosts::Reject)             // or Allow::paths([..]), always explicit
     .build()?;                                       // every problem at once
 
 let bearer = auth.bearer_layer::<Claims>()?;         // Err if no host has bearer settings
@@ -141,13 +141,36 @@ half-configured, which is what this design avoids.
   must only be used when the proxy is the only way to reach the application.
 - With exactly one host, the `Host` header is not looked at, as in 1.x. With several, it decides.
 - `unknown_hosts` is mandatory when there are several hosts, so the choice is visible:
-  `Reject` answers every route with `400`; `PassThrough` serves login, callback, logout and
-  back-channel routes with `400` and lets every other route through without a session or claims,
-  for health probes that send the pod address as the host. Handlers behind it must use the
-  optional extractors. `.default_host(Host::builder(..))` is a third way: a configuration for every
-  host that has none.
+  - `UnknownHosts::Reject` answers every request with `400`.
+  - `UnknownHosts::Allow(paths)` lets exactly the listed paths through (`GET` and `HEAD`), without
+    a session or claims, for health probes that send the pod address as the host. Every other
+    request still gets `400`.
+  - There is no pass-through of other routes. The client chooses the `Host` header, so an unknown
+    host that is let through would skip the authentication of the whole application.
+  - There is no catch-all host and no default configuration for hosts that were not declared.
 - Every host has its own session cookie, its own login state, its own paths and, if wanted, its own
-  provider, client and secrets. Hosts may share a store and a cache.
+  provider, client and secrets. Hosts may share a cache.
+
+### Per-host state
+
+`build()` creates one runtime for each host and keeps them in a `HashMap<HostName, HostRuntime>`.
+`HostRuntime` holds everything that belongs to the host: its settings, its sealing keys for the
+login state and the session cookie, its provider metadata, and its handle to the session store.
+Nothing that is tied to a host can be reached except through the lookup by host name, so a key or
+a session of one host is never at hand when another host is served.
+
+- **Sessions:** hosts may share one `SessionStore`, but every record is stored under a key that is
+  derived from the host name, the issuer and the client ID, so a host cannot read the records of
+  another one. A test checks that a session cookie of host A is refused on host B, also with the
+  same secret and the same store.
+- **Back-channel logout:** each host serves its own route and ends only its own sessions. A provider
+  registers one logout URL per client, so every host gets its own client at the provider, which is
+  also what its redirect URI requires. Hosts that share a client would have to share a store
+  deliberately, and this is not a supported setup in 2.0.
+- **Caches:** one `Cache` may serve all hosts. Its keys already contain the provider URL, the JWKS
+  URI, the issuer and the audience, so different providers do not mix.
+- **Lookup:** the host name is normalized once (lower case, default port removed), and the lookup is
+  the only place where the request decides which host is meant.
 
 ### Extension points
 
@@ -209,8 +232,25 @@ form. 1.x gets fixes only. Types that are not about configuration (`Claims`, `Se
 1. The core: newtypes, `BuildError`, the provider settings, `Host` and `OidcAuth` with the bearer
    layer, and `cargo-semver-checks` in CI. Tests for every refusal in `build()`, and a compile-fail test for what must not compile.
 2. Login and sessions on the builder, with the sub-builders for the client, the paths and the session.
-3. Host dispatch, `UnknownHosts`, `HostResolver`, and the per-host isolation tests.
+3. Host dispatch, the per-host runtimes, `UnknownHosts`, `HostResolver`, and the per-host
+   isolation tests (sessions, keys, back-channel logout, unknown hosts).
 4. Documentation, the migration table, the examples, and the release of 2.0.0.
+
+## After 2.0
+
+These are not blockers. Each of them is an addition under the compatibility rules, so it can come in
+a minor release when someone needs it:
+
+- **Several issuers for bearer tokens on one host:** a list of trusted issuers on the bearer
+  sub-builder. The issuer is read from the token only to choose among the configured ones.
+- **Several providers for login on one host:** named providers, each with its own callback route
+  and its own cookie names.
+- **A central login host,** where the callback host differs from the application host, or the
+  cookies are shared between subdomains. The `__Host-` prefix forbids it, so this needs its own
+  design.
+- **Choosing the configuration by something other than the host,** such as a path prefix. The
+  `HostResolver` trait can get a second method for the request head, with a default that calls the
+  existing one.
 
 ## Decisions
 
@@ -219,3 +259,7 @@ form. 1.x gets fixes only. Types that are not about configuration (`Claims`, `Se
   on explicitly, for proxies that cannot pass `Host` on.
 - **Claims type:** one per layer (`bearer_layer::<C>()`, `login_layer::<U>()`), not per host.
 - **Name:** `OidcAuth` is the built value.
+- **Unknown hosts:** never passed through. They are rejected, or only the listed health paths are
+  served. There is no catch-all host.
+- **State tied to a host:** kept in a map by host name, with store keys derived from host, issuer
+  and client.
