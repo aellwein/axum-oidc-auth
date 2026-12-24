@@ -62,6 +62,44 @@ let bearer = auth.bearer_layer::<Claims>()?;         // Err if no host has beare
 let login = auth.login_layer::<User>()?;             // feature `login`
 ```
 
+### The builder types
+
+| Type              | Created by                                 | Example closure              |
+|-------------------|--------------------------------------------|------------------------------|
+| `OidcAuthBuilder` | `OidcAuth::builder()`                      |                              |
+| `HostBuilder`     | `Host::builder("app.example")`             |                              |
+| `BearerBuilder`   | `HostBuilder::bearer`                      | `\|b\| b.audience("my-api")` |
+| `LoginBuilder`    | `HostBuilder::login`                       | `\|l\| l.redirect_uri(..)`   |
+| `SessionBuilder`  | `LoginBuilder::session`, `::session_store` | `\|s\| s.idle_timeout(..)`   |
+
+A sub-builder takes its closure by value and returns it:
+
+```rust
+impl HostBuilder {
+    pub fn bearer(self, f: impl FnOnce(BearerBuilder) -> BearerBuilder) -> Self;
+    pub fn login(self, f: impl FnOnce(LoginBuilder) -> LoginBuilder) -> Self;   // feature `login`
+}
+impl LoginBuilder {
+    pub fn session(self, f: impl FnOnce(SessionBuilder) -> SessionBuilder) -> Self;
+    pub fn session_store(
+        self,
+        store: Arc<dyn SessionStore>,
+        f: impl FnOnce(SessionBuilder) -> SessionBuilder,
+    ) -> Self;                                                                  // feature `sessions`
+}
+```
+
+The host creates an empty sub-builder, hands it to the closure and keeps the result. The
+sub-builders have no public constructor and no `build()`. They can only exist inside a `HostBuilder`,
+so every error is reported with the host it belongs to, and the chain never needs a `?`. The editor
+offers only the methods that fit in the closure.
+
+The cost is reuse. A setup that is shared between hosts is a function
+(`fn common_login(l: LoginBuilder) -> LoginBuilder`) that is passed as `.login(common_login)`, or a
+closure kept in a variable. Passing a standalone builder value (`.login(Login::builder()..)`) was
+considered. It is reusable, but it makes the sub-builders public types that can be passed around
+half-configured, which is what this design avoids.
+
 ### Rules for the builder
 
 - **Setters do not fail.** Every setter takes `impl TryInto<Newtype>` and returns the builder. An
