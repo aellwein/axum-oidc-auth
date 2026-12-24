@@ -2,6 +2,15 @@
 
 All notable changes to axum-oidc-auth are listed here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/). While the version is below 1.0, a minor release can contain breaking changes. They are marked and explained.
 
+## Unreleased
+
+### Added
+
+- A builder for the configuration, the first part of the 2.0 design (`docs/design/oidc-auth-builder.md`). `OidcAuth::builder()` takes a `Host` with its provider and its bearer settings, `build()` checks everything and reports every problem at once, and `OidcAuth::bearer_layer` makes the layer. The new types are `OidcAuth`, `OidcAuthBuilder`, `Host`, `HostBuilder`, `BearerBuilder`, `BearerLayer`, `BearerService`, `BuildError` and `BuildProblem`, and the values `HostName`, `ProviderUrl`, `DiscoveryUrl` and `ValueError` in the module `builder`.
+- A setter never fails: a value that is not valid is remembered, and `build()` lists it with the host and the setting. Options that contradict each other (`discovery_default` and `discovery_url`, `audience` and `allow_any_audience`) are an error, and a missing audience is found when the server starts, not at the first request.
+- This version takes exactly one host. The choice of the configuration by the host of the request, the login on the builder, and the removal of the 1.x constructors follow in the next steps. The 1.x API is unchanged.
+- The CI checks the public API against the last release with `cargo-semver-checks`.
+
 ## 1.0.0 - 2026-12-23
 
 The 1.0.0 release. The public API is frozen: from here on, a breaking change needs a new major version. The 0.x versions are discontinued, so move to 1.0.0. This release also adds server-side sessions with token refresh, token revocation, userinfo, back-channel logout, and the new crate `axum-oidc-auth-redis`, which is released together with this one.

@@ -67,6 +67,7 @@ use axum_core::extract::FromRequestParts;
 use http::request::Parts;
 
 // Module declarations
+pub mod builder;
 pub mod cache;
 mod clock;
 pub mod config;
@@ -80,6 +81,10 @@ mod token;
 mod validation;
 
 // Public re-exports for convenience
+pub use builder::{
+    BearerBuilder, BearerLayer, BearerService, BuildError, BuildProblem, Host, HostBuilder,
+    OidcAuth, OidcAuthBuilder,
+};
 pub use cache::{Cache, CacheFuture, InMemoryCache};
 pub use config::{AuthenticationConfigProvider, OidcConfiguration};
 pub use error::OidcError;
