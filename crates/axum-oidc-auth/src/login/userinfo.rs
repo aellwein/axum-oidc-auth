@@ -51,8 +51,8 @@ pub(super) async fn fetch(
     subject: &str,
 ) -> Result<Map<String, Value>, UserinfoError> {
     let failed = |reason: String| UserinfoError::Failed(format!("the userinfo endpoint: {reason}"));
-    check_url_is_secure(endpoint).map_err(&failed)?;
-    let client = client().map_err(&failed)?;
+    check_url_is_secure(endpoint).map_err(failed)?;
+    let client = client().map_err(failed)?;
     let mut response = client
         .get(endpoint)
         .bearer_auth(access_token)
@@ -66,7 +66,7 @@ pub(super) async fn fetch(
     }
     let body = read_body_limited(&mut response, MAX_USERINFO_BYTES)
         .await
-        .map_err(&failed)?;
+        .map_err(failed)?;
     // A signed answer (`application/jwt`) is not supported, and is not JSON.
     let Value::Object(info) = serde_json::from_slice(&body)
         .map_err(|_| failed("the answer is not a JSON object".to_string()))?
