@@ -184,9 +184,6 @@ impl HostBuilder {
         for (field, message) in &self.problems {
             problems.push(host, field, message);
         }
-        if self.name.is_none() && self.problems.iter().all(|(field, _)| *field != "name") {
-            problems.push(host, "name", "missing");
-        }
         if self.provider.is_none() && self.problems.iter().all(|(f, _)| *f != "provider") {
             problems.push(host, "provider", "required: call .provider(..)");
         }
