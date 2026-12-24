@@ -93,6 +93,20 @@ pub trait AuthenticationConfigProvider {
 /// # Errors
 /// Returns [`OidcError::ConfigurationError`] if no audience is configured and
 /// [`AuthenticationConfigProvider::allow_any_audience`] is `false`.
+/// The settings that have a default, read from the trait that carries them, so that the default
+/// of a setting is written in one place only.
+pub(crate) struct DefaultSettings;
+
+impl AuthenticationConfigProvider for DefaultSettings {
+    fn get_provider_url(&self) -> String {
+        String::new()
+    }
+
+    fn get_openid_configuration_url(&self) -> Option<String> {
+        None
+    }
+}
+
 pub(crate) fn resolve_expected_audience(
     config: &impl AuthenticationConfigProvider,
 ) -> Result<Option<Vec<String>>, OidcError> {
