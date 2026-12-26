@@ -20,6 +20,8 @@ A configurable OIDC (OpenID Connect) authentication layer for [Axum](https://git
   [Browser login](https://github.com/aellwein/axum-oidc-auth/blob/main/docs/login.md).
 - **Shared sessions** ([axum-oidc-auth-redis](https://github.com/aellwein/axum-oidc-auth/tree/main/crates/axum-oidc-auth-redis)):
   a session store for Redis and Valkey, so several instances share their sessions.
+  [axum-oidc-auth-postgres](https://github.com/aellwein/axum-oidc-auth/tree/main/crates/axum-oidc-auth-postgres)
+  is the same for PostgreSQL.
 - **Pluggable cache**: an async `Cache` trait, with a Redis and Valkey cache in `axum-oidc-auth-redis`, or your own backend.
 - **Typed errors**: every failure maps to the right HTTP response.
 

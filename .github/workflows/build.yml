@@ -70,14 +70,17 @@ jobs:
         uses: obi1kenobi/cargo-semver-checks-action@ca1782ea2c032f531b2c3fc696c447fa4962536d # v2.10
         with:
           feature-group: all-features
+          # Not on crates.io yet, so there is nothing to compare with. Remove this line after its
+          # first release.
+          exclude: axum-oidc-auth-postgres
 
   # Measures test coverage and uploads it to Codecov. The Codecov token is read from the
   # repository secret CODECOV_TOKEN. Doctests are not part of the report.
   coverage:
     name: coverage
     runs-on: ubuntu-latest
-    # The tests of the Redis store need a server. Without one they skip, and their code would
-    # count as not covered. The same image as in integration.yml.
+    # The tests of the stores need their servers. Without one they skip, and their code would
+    # count as not covered. The same images as in integration.yml.
     services:
       valkey:
         image: valkey/valkey:9.2.2@sha256:4f4df4329a2987d49cc51196136f523cbba2f8bd331cca23a7d85ca058e2d28d
@@ -88,9 +91,23 @@ jobs:
           --health-interval 5s
           --health-timeout 3s
           --health-retries 12
+      postgres:
+        image: postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+        env:
+          # No password: the server is reachable by this job only.
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
     env:
       REDIS_URL: redis://127.0.0.1:6379
       REQUIRE_REDIS: "1"
+      POSTGRES_URL: postgres://postgres@127.0.0.1:5432/postgres
+      REQUIRE_POSTGRES: "1"
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
