@@ -494,3 +494,44 @@ async fn a_back_channel_logout_ends_the_sessions_of_the_host_that_it_was_sent_to
     assert_eq!(answer.status(), StatusCode::OK);
     assert!(!alive_on(&mut svc, HOST, &on_a).await);
 }
+
+#[tokio::test]
+async fn a_refused_logout_keeps_the_stored_session() {
+    let idp = Idp::start();
+    let host = Host::builder(HOST).provider(idp.base.as_str()).login(|l| {
+        good(l)
+            .strict_logout(true)
+            .session_store(new_store(), |session| session)
+    });
+    let mut svc = OidcAuth::builder()
+        .host(host)
+        .build()
+        .unwrap()
+        .login_layer::<User>()
+        .unwrap()
+        .layer(App);
+    let cookie = session_cookie(&mut svc, &idp).await;
+    let logout = |site: &str| {
+        Request::builder()
+            .method(Method::POST)
+            .uri("/auth/logout")
+            .header(header::COOKIE, cookie.as_str())
+            .header("sec-fetch-site", site)
+            .body(Body::empty())
+            .unwrap()
+    };
+
+    let refused = svc.call(logout("cross-site")).await.unwrap();
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        get(&mut svc, "/me", &[&cookie]).await.status(),
+        StatusCode::OK
+    );
+
+    let accepted = svc.call(logout("same-origin")).await.unwrap();
+    assert_eq!(accepted.status(), StatusCode::SEE_OTHER);
+    assert_ne!(
+        get(&mut svc, "/me", &[&cookie]).await.status(),
+        StatusCode::OK
+    );
+}
