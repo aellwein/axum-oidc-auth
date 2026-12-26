@@ -61,9 +61,36 @@ How it is secured:
 
 Limits to know about: a stateless session cannot be revoked before it ends, so keep its
 `max_age` (`login(|l| l.session(|s| s.max_age(..)))`) short (default 30 minutes). Access and refresh tokens are not kept and
-the session is not refreshed. Claims are a snapshot from the login. Logout by `GET` can be
-triggered by any site and at most logs the user out. The `sessions` feature, below, lifts the
-first two limits.
+the session is not refreshed. Claims are a snapshot from the login. The `sessions` feature,
+below, lifts these two limits.
+
+### Logout and other sites
+
+By default the logout path takes `GET` and `POST` from anywhere, so a plain link signs the user
+out, and so does a link or a form on another site. At most that logs the user out. With
+`strict_logout(true)` only a page of your own origin can do it:
+
+```rust,ignore
+.login(|l| l.strict_logout(true) /* and the other settings */)
+```
+
+```html
+<form method="post" action="/auth/logout">
+  <button>Sign out</button>
+</form>
+```
+
+- A `GET`, like every method but `POST`, gets `405 Method Not Allowed` with `Allow: POST`.
+- A `POST` from another origin gets `403 Forbidden`. The session stays and no cookie is cleared.
+  `POST` alone would not be enough: the logout clears the cookie also for a request that carries
+  none, which is what a cross-site `POST` looks like with `SameSite=Lax`.
+- The origin is judged by `Sec-Fetch-Site` (`same-origin` or `none`), so another subdomain of
+  your site is refused too. A browser that does not send it is judged by `Origin`, which has to
+  be the origin of the redirect URI. A request with neither header does not come from a current
+  browser and is accepted.
+- The back-channel logout of the provider is not affected.
+
+It is off by default, because it breaks links to the logout path.
 
 ### Claims from the userinfo endpoint
 

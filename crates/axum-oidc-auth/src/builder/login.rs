@@ -47,6 +47,7 @@ pub struct LoginBuilder {
     authorization_params: Vec<(String, String)>,
     login_path: Option<String>,
     logout_path: Option<String>,
+    strict_logout: Option<bool>,
     post_logout_redirect: Option<String>,
     require_login: Option<bool>,
     secure_cookies: Option<bool>,
@@ -79,6 +80,7 @@ impl LoginBuilder {
             authorization_params: Vec::new(),
             login_path: None,
             logout_path: None,
+            strict_logout: None,
             post_logout_redirect: None,
             require_login: None,
             secure_cookies: None,
@@ -242,6 +244,28 @@ impl LoginBuilder {
     /// Sets the path that logs out. Defaults to `/auth/logout`.
     pub fn logout_path(mut self, path: impl Into<String>) -> Self {
         self.logout_path = Some(path.into());
+        self
+    }
+
+    /// Sets whether the logout takes only a `POST` that a page of this site sent. Off by default,
+    /// because it breaks a plain link to the logout path.
+    ///
+    /// With it off, another site can log a user out, for example with a link or a form. With it
+    /// on:
+    ///
+    /// * a `GET` and every other method get `405 Method Not Allowed` with `Allow: POST`,
+    /// * a `POST` from another origin gets `403 Forbidden`. The session stays and no cookie is
+    ///   cleared.
+    ///
+    /// The origin is judged by `Sec-Fetch-Site`, which has to be `same-origin` or `none`, so
+    /// another subdomain of the same site is refused too. A browser that does not send it is
+    /// judged by `Origin`, which then has to be the origin of the redirect URI. A request with
+    /// neither header does not come from a current browser and is accepted.
+    ///
+    /// Sign out with a form: `<form method="post" action="/auth/logout">`. The back-channel logout
+    /// of the provider is not affected.
+    pub fn strict_logout(mut self, strict: bool) -> Self {
+        self.strict_logout = Some(strict);
         self
     }
 
@@ -535,6 +559,9 @@ impl LoginBuilder {
         }
         if let Some(path) = self.logout_path {
             config = config.with_logout_path(path);
+        }
+        if let Some(value) = self.strict_logout {
+            config = config.with_strict_logout(value);
         }
         if let Some(target) = self.post_logout_redirect {
             config = config.with_post_logout_redirect(target);

@@ -854,13 +854,38 @@ where
     }
 }
 
-/// The answer to a login route that is called with a method other than `GET`.
-pub(super) fn method_not_allowed() -> Response {
+/// The answer to a login route that is called with a method it does not take.
+pub(super) fn method_not_allowed(allowed: &'static str) -> Response {
     response(
         StatusCode::METHOD_NOT_ALLOWED,
         "method not allowed",
-        &[(header::ALLOW, "GET")],
+        &[(header::ALLOW, allowed)],
     )
+}
+
+/// The answer to a logout that another origin sent.
+pub(super) fn cross_site() -> Response {
+    response(StatusCode::FORBIDDEN, "cross-site request refused", &[])
+}
+
+/// Whether a request was sent by a page of this application, or by no page at all.
+///
+/// Browsers set both headers themselves, a page cannot change them. `Sec-Fetch-Site` comes
+/// first: it also holds where a referrer policy turns `Origin` into `null`. A request without
+/// either does not come from a browser that another site could use.
+pub(super) fn is_from_this_origin(config: &LoginConfig, headers: &HeaderMap) -> bool {
+    let mut sites = headers.get_all("sec-fetch-site").iter().peekable();
+    if sites.peek().is_some() {
+        return sites.all(|site| matches!(site.to_str(), Ok("same-origin" | "none")));
+    }
+    let Ok(own) = reqwest::Url::parse(&config.redirect_uri) else {
+        return false;
+    };
+    let own = own.origin().ascii_serialization();
+    headers
+        .get_all(header::ORIGIN)
+        .iter()
+        .all(|origin| origin.to_str().is_ok_and(|origin| origin == own))
 }
 
 /// The answer to a request that needs a session, when a browser cannot repeat it after a

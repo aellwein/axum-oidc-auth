@@ -2,6 +2,12 @@
 
 All notable changes to axum-oidc-auth are listed here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/). While the version is below 1.0, a minor release can contain breaking changes. They are marked and explained.
 
+## Unreleased
+
+### Added
+
+- `LoginBuilder::strict_logout`: with it on, the logout takes only a `POST` from a page of the same origin, so another site cannot log a user out. A `GET` gets `405` with `Allow: POST`, and a cross-site `POST` gets `403` and neither clears the cookie nor ends the session. It is off by default.
+
 ## 2.0.0 - 2026-12-24
 
 ### Added

@@ -82,6 +82,7 @@ pub struct LoginConfig {
     pub(super) login_timeout: Duration,
     pub(super) login_path: String,
     pub(super) logout_path: String,
+    pub(super) strict_logout: bool,
     #[cfg(feature = "sessions")]
     pub(super) backchannel_logout_path: String,
     pub(super) post_logout_redirect: String,
@@ -178,6 +179,7 @@ impl LoginConfig {
             login_timeout: Duration::from_secs(10 * 60),
             login_path: "/auth".to_string(),
             logout_path: "/auth/logout".to_string(),
+            strict_logout: false,
             #[cfg(feature = "sessions")]
             backchannel_logout_path: "/auth/backchannel-logout".to_string(),
             post_logout_redirect: "/".to_string(),
@@ -361,6 +363,13 @@ impl LoginConfig {
     #[must_use]
     pub fn with_logout_path(mut self, path: impl Into<String>) -> Self {
         self.logout_path = path.into();
+        self
+    }
+
+    /// Sets whether the logout takes only a `POST` of this site. Defaults to `false`.
+    #[must_use]
+    pub fn with_strict_logout(mut self, strict: bool) -> Self {
+        self.strict_logout = strict;
         self
     }
 
