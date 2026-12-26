@@ -1,9 +1,9 @@
 name: Integration
 
-# The tests that need a server. The Redis store runs against a Valkey that GitHub starts as a
-# service container next to the job. They are in a workflow of their own, so the quick checks of
-# build.yml stay quick and this job can fail by itself, for example when the image cannot be
-# pulled.
+# The tests that need a server. The Redis store runs against a Valkey and the PostgreSQL store
+# against a PostgreSQL, which GitHub starts as service containers next to the jobs. They are in a
+# workflow of their own, so the quick checks of build.yml stay quick and these jobs can fail by
+# themselves, for example when an image cannot be pulled.
 
 on:
   push:
@@ -50,3 +50,42 @@ jobs:
 
       - name: Test the Redis store
         run: cargo test -p axum-oidc-auth-redis
+
+  postgres:
+    name: integration (postgres)
+    runs-on: ubuntu-latest
+    services:
+      # Pinned by digest, as every image is. Renovate updates the tag and the digest together.
+      postgres:
+        image: postgres:18.7-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+        env:
+          # No password: the server is reachable by this job only.
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+    env:
+      POSTGRES_URL: postgres://postgres@127.0.0.1:5432/postgres
+      # Without a database the tests skip. Here that would hide a failure, so they fail instead.
+      REQUIRE_POSTGRES: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Pinned to master, as the action's README recommends for an explicit toolchain input.
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Test the PostgreSQL store
+        run: cargo test -p axum-oidc-auth-postgres

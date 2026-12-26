@@ -153,6 +153,30 @@ All instances need the same session secret and the same prefix. Set the server u
 not evict keys with an expiry (`noeviction`), and use the primary. The documentation of the crate
 lists what to configure. The store is tested against Valkey, Redis Cluster is not supported.
 
+### Sharing sessions between instances (PostgreSQL)
+
+The crate `axum-oidc-auth-postgres` keeps the sessions in a table of a PostgreSQL database, for
+an application that has a database already:
+
+```toml
+axum-oidc-auth = { version = "2", features = ["sessions"] }
+axum-oidc-auth-postgres = "2"
+```
+
+```rust,ignore
+let pool = PgPool::connect("postgres://app@db.internal/app").await?;
+let store = PostgresSessionStore::new(pool);
+store.create_table().await?;
+
+// In the login of the host:
+//     .session_store(Arc::new(store), |s| s)
+```
+
+PostgreSQL does not remove expired rows by itself, so call `delete_expired()` now and then. All
+instances need the same session secret and the same table. The documentation of the crate shows
+the sweeping task and lists what to set up, for example TLS and migrations of your own
+(`schema_sql()`). There is no `Cache` for PostgreSQL.
+
 ### Back-channel logout
 
 When the user logs out at the provider, or an administrator ends their session there, the
