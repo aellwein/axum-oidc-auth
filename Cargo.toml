@@ -30,7 +30,7 @@ sha2 = "=0.11.3"
 sqlx = { version = "=0.9.1", default-features = false, features = ["postgres", "runtime-tokio"] }
 thiserror = "=2.0.24"
 # The crates choose the features they need.
-tokio = "=1.55.0"
+tokio = "=1.55.1"
 tower = { version = "=0.5.3", features = ["futures-util"] }
 tracing = { version = "=0.1.45", default-features = false, features = ["std"] }
 
