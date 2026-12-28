@@ -503,20 +503,20 @@ impl LoginConfig {
 }
 
 impl AuthenticationConfigProvider for LoginConfig {
-    fn get_provider_url(&self) -> String {
-        self.provider_url.clone()
+    fn get_provider_url(&self) -> &str {
+        &self.provider_url
     }
 
-    fn get_openid_configuration_url(&self) -> Option<String> {
-        self.openid_configuration_url.clone()
+    fn get_openid_configuration_url(&self) -> Option<&str> {
+        self.openid_configuration_url.as_deref()
     }
 
-    fn get_expected_issuer(&self) -> Option<String> {
-        self.expected_issuer.clone()
+    fn get_expected_issuer(&self) -> Option<&str> {
+        self.expected_issuer.as_deref()
     }
 
-    fn get_expected_audience(&self) -> Option<Vec<String>> {
-        Some(vec![self.client_id.clone()])
+    fn get_expected_audience(&self) -> Option<&[String]> {
+        Some(std::slice::from_ref(&self.client_id))
     }
 
     fn get_jwks_cache_ttl(&self) -> Duration {
@@ -638,7 +638,7 @@ mod tests {
         let config = config("https://app.example/cb").unwrap();
         assert_eq!(
             config.get_expected_audience(),
-            Some(vec!["client".to_string()])
+            Some(&["client".to_string()][..])
         );
     }
 }

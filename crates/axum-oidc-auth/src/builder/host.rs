@@ -424,12 +424,12 @@ pub(crate) struct BearerSettings {
 pub(crate) struct SharedSettings(pub(crate) Arc<HostSettings>);
 
 impl AuthenticationConfigProvider for SharedSettings {
-    fn get_provider_url(&self) -> String {
-        self.0.provider_url.clone()
+    fn get_provider_url(&self) -> &str {
+        &self.0.provider_url
     }
 
-    fn get_openid_configuration_url(&self) -> Option<String> {
-        self.0.openid_configuration_url.clone()
+    fn get_openid_configuration_url(&self) -> Option<&str> {
+        self.0.openid_configuration_url.as_deref()
     }
 
     fn get_jwks_cache_ttl(&self) -> Duration {
@@ -451,15 +451,15 @@ impl AuthenticationConfigProvider for SharedSettings {
         self.0.config_cache_ttl
     }
 
-    fn get_expected_issuer(&self) -> Option<String> {
-        self.0.expected_issuer.clone()
+    fn get_expected_issuer(&self) -> Option<&str> {
+        self.0.expected_issuer.as_deref()
     }
 
-    fn get_expected_audience(&self) -> Option<Vec<String>> {
+    fn get_expected_audience(&self) -> Option<&[String]> {
         self.0
             .bearer
             .as_ref()
-            .and_then(|bearer| bearer.audience.clone())
+            .and_then(|bearer| bearer.audience.as_deref())
     }
 
     fn allow_any_audience(&self) -> bool {
