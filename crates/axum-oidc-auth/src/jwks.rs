@@ -11,7 +11,7 @@ use serde::de::DeserializeOwned;
 use crate::{
     cache::{Cache, JwkCacheKey},
     config::AuthenticationConfigProvider,
-    error::OidcError,
+    error::{ErrorDetail, OidcError},
     fetch::{MAX_DOCUMENT_BYTES, get_json_limited},
 };
 
@@ -73,7 +73,7 @@ pub(crate) fn validate_token_with_jwk<T: DeserializeOwned>(
     alg: Algorithm,
     expected_issuer: Option<&str>,
     expected_audience: Option<&[String]>,
-) -> Result<T, String> {
+) -> Result<T, ErrorDetail> {
     check_key_is_suitable(jwk, alg)?;
     decode_token(token, jwk, alg, expected_issuer, expected_audience)
 }
@@ -85,7 +85,7 @@ fn decode_token<T: DeserializeOwned>(
     alg: Algorithm,
     expected_issuer: Option<&str>,
     expected_audience: Option<&[String]>,
-) -> Result<T, String> {
+) -> Result<T, ErrorDetail> {
     let mut validation = Validation::new(alg);
     // A token that is not valid yet must be rejected. jsonwebtoken does not check `nbf` by default.
     validation.validate_nbf = true;
@@ -107,10 +107,10 @@ fn decode_token<T: DeserializeOwned>(
     validation.set_required_spec_claims(&required_claims);
 
     let decoding_key = DecodingKey::from_jwk(jwk)
-        .map_err(|e| format!("Failed to create DecodingKey from JWK: {e}"))?;
+        .map_err(|e| ErrorDetail::with_source("Failed to create DecodingKey from JWK", e))?;
 
     let token_data = jsonwebtoken::decode::<T>(token, &decoding_key, &validation)
-        .map_err(|e| format!("JWT validation failed: {e}"))?;
+        .map_err(|e| ErrorDetail::with_source("JWT validation failed", e))?;
 
     Ok(token_data.claims)
 }
@@ -138,7 +138,7 @@ pub(crate) async fn fetch_and_cache_jwks(
     // Fetch the complete JWKS from the provider
     let jwks: JwkSet = get_json_limited(jwks_uri, MAX_DOCUMENT_BYTES)
         .await
-        .map_err(|e| OidcError::JwksError(format!("Failed to fetch JWKS: {e}")))?;
+        .map_err(|e| OidcError::JwksError(ErrorDetail::with_source("Failed to fetch JWKS", e)))?;
 
     // Cache each individual JWK key for future use
     let jwks_cache_ttl = config.get_jwks_cache_ttl();
@@ -157,12 +157,13 @@ pub(crate) async fn fetch_and_cache_jwks(
     // with the token, not with the provider, so it is a client error.
     jwks.find(requested_kid)
         .cloned()
-        .ok_or_else(|| OidcError::InvalidToken("unknown signing key".to_string()))
+        .ok_or_else(|| OidcError::InvalidToken("unknown signing key".into()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::error::report;
     use jsonwebtoken::Algorithm;
     use serde::{Deserialize, Serialize};
 
@@ -241,6 +242,7 @@ mod tests {
         assert!(
             result
                 .expect_err("HS256 is refused")
+                .to_string()
                 .contains("not allowed")
         );
     }
@@ -275,6 +277,16 @@ mod tests {
     }
 
     #[test]
+    fn a_key_that_cannot_be_decoded_is_reported_with_the_cause() {
+        let key = jwk(r#"{"kty":"RSA","n":"not base64!","e":"AQAB"}"#);
+        let err = decode_token::<serde_json::Value>("a.b.c", &key, Algorithm::RS256, None, None)
+            .expect_err("bad modulus");
+
+        assert_eq!(err.to_string(), "Failed to create DecodingKey from JWK");
+        assert!(std::error::Error::source(&err).is_some());
+    }
+
+    #[test]
     fn token_that_is_not_valid_yet_is_rejected() {
         let jwk = jwk(OCT_JWK);
         let future = signed_hs256(
@@ -282,7 +294,7 @@ mod tests {
         );
         let err = decode_token::<serde_json::Value>(&future, &jwk, Algorithm::HS256, None, None)
             .expect_err("nbf in the future");
-        assert!(err.contains("ImmatureSignature"));
+        assert!(report(&err).contains("ImmatureSignature"));
 
         let past = signed_hs256(
             &serde_json::json!({"sub": "u", "exp": 4_102_444_800_u64, "nbf": 1_000_000_000_u64}),

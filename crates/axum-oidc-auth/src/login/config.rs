@@ -6,7 +6,7 @@ use std::time::Duration;
 use std::sync::Arc;
 
 use crate::{
-    OidcError,
+    ErrorDetail, OidcError,
     config::{AuthenticationConfigProvider, DefaultSettings},
 };
 
@@ -141,16 +141,17 @@ impl LoginConfig {
     ) -> Result<Self, OidcError> {
         let redirect_uri = redirect_uri.into();
         crate::fetch::check_url_is_secure(&redirect_uri)
-            .map_err(|e| OidcError::ConfigurationError(format!("redirect URI: {e}")))?;
-        let parsed = reqwest::Url::parse(&redirect_uri)
-            .map_err(|e| OidcError::ConfigurationError(format!("redirect URI: {e}")))?;
+            .map_err(|e| OidcError::ConfigurationError(format!("redirect URI: {e}").into()))?;
+        let parsed = reqwest::Url::parse(&redirect_uri).map_err(|e| {
+            OidcError::ConfigurationError(ErrorDetail::with_source("redirect URI", e))
+        })?;
         if parsed.query().is_some() || parsed.fragment().is_some() {
             return Err(OidcError::ConfigurationError(
-                "redirect URI must not have a query or a fragment".to_string(),
+                "redirect URI must not have a query or a fragment".into(),
             ));
         }
         let key = SealingKey::from_secret(session_secret.as_ref())
-            .map_err(OidcError::ConfigurationError)?;
+            .map_err(|e| OidcError::ConfigurationError(e.into()))?;
 
         Ok(Self {
             provider_url: provider_url.into().trim_end_matches('/').to_string(),
@@ -435,8 +436,8 @@ impl LoginConfig {
         secret: &[u8],
         namespace: &str,
     ) -> Result<Self, OidcError> {
-        self.key =
-            SealingKey::from_secret_in(secret, namespace).map_err(OidcError::ConfigurationError)?;
+        self.key = SealingKey::from_secret_in(secret, namespace)
+            .map_err(|e| OidcError::ConfigurationError(e.into()))?;
         Ok(self)
     }
 

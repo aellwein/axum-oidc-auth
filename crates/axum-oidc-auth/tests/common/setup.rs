@@ -6,13 +6,11 @@
 //! A test file includes it with `#[path = "common/setup.rs"] mod setup;` next to `mod common;`.
 #![allow(dead_code)]
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 #[cfg(feature = "sessions")]
 use axum_oidc_auth::login::SessionStore;
-use axum_oidc_auth::{Host, OidcAuth, builder::LoginLayer, login::ClientAuth};
-#[cfg(feature = "sessions")]
-use std::sync::Arc;
+use axum_oidc_auth::{Cache, Host, OidcAuth, builder::LoginLayer, login::ClientAuth};
 
 use crate::common::CLIENT_ID;
 
@@ -29,6 +27,7 @@ pub struct Setup {
     userinfo: Option<bool>,
     post_logout_redirect: Option<String>,
     session_max_age: Option<Duration>,
+    cache: Option<Arc<dyn Cache>>,
     #[cfg(feature = "sessions")]
     store: Option<Arc<dyn SessionStore>>,
     #[cfg(feature = "sessions")]
@@ -56,6 +55,7 @@ impl Setup {
             userinfo: None,
             post_logout_redirect: None,
             session_max_age: None,
+            cache: None,
             #[cfg(feature = "sessions")]
             store: None,
             #[cfg(feature = "sessions")]
@@ -139,8 +139,14 @@ impl Setup {
         self
     }
 
+    pub fn with_cache(mut self, cache: Arc<dyn Cache>) -> Self {
+        self.cache = Some(cache);
+        self
+    }
+
     /// The layer that the builder makes from these settings, for the host of the redirect URI.
-    pub fn layer<T>(self) -> LoginLayer<T> {
+    pub fn layer<T>(mut self) -> LoginLayer<T> {
+        let cache = self.cache.take();
         let host = self
             .redirect
             .split_once("://")
@@ -153,7 +159,11 @@ impl Setup {
         let host = Host::builder(host.as_str())
             .provider(provider.as_str())
             .login(move |login| self.apply(login));
-        OidcAuth::builder()
+        let builder = match cache {
+            Some(cache) => OidcAuth::builder().cache(cache),
+            None => OidcAuth::builder(),
+        };
+        builder
             .host(host)
             .build()
             .unwrap()

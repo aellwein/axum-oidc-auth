@@ -10,6 +10,8 @@ use std::{net::IpAddr, sync::OnceLock, time::Duration};
 use reqwest::{Client, redirect};
 use serde::de::DeserializeOwned;
 
+use crate::error::ErrorDetail;
+
 /// Largest provider document the crate reads (1 MiB).
 pub const MAX_DOCUMENT_BYTES: usize = 1024 * 1024;
 
@@ -73,13 +75,13 @@ fn is_loopback_host(host: Option<&str>) -> bool {
 pub async fn get_json_limited<T: DeserializeOwned>(
     url: &str,
     max_bytes: usize,
-) -> Result<T, String> {
+) -> Result<T, ErrorDetail> {
     check_url_is_secure(url)?;
     let response = client()?
         .get(url)
         .send()
         .await
-        .map_err(|e| format!("request failed: {e}"))?;
+        .map_err(|e| ErrorDetail::with_source("request failed", e))?;
 
     read_json_limited(response, max_bytes).await
 }
@@ -91,14 +93,14 @@ pub async fn get_json_limited<T: DeserializeOwned>(
 async fn read_json_limited<T: DeserializeOwned>(
     mut response: reqwest::Response,
     max_bytes: usize,
-) -> Result<T, String> {
+) -> Result<T, ErrorDetail> {
     let status = response.status();
     if !status.is_success() {
-        return Err(format!("unexpected status {status}"));
+        return Err(format!("unexpected status {status}").into());
     }
 
     let body = read_body_limited(&mut response, max_bytes).await?;
-    serde_json::from_slice(&body).map_err(|e| format!("invalid JSON: {e}"))
+    serde_json::from_slice(&body).map_err(|e| ErrorDetail::with_source("invalid JSON", e))
 }
 
 /// Reads the body of `response`, at most `max_bytes` of it.
@@ -208,7 +210,12 @@ mod tests {
         // must not look like a cleartext request to static analysis.
         let url = ["http", "://issuer.example/jwks"].concat();
         let result: Result<serde_json::Value, _> = get_json_limited(&url, 1024).await;
-        assert!(result.expect_err("cleartext").contains("cleartext http"));
+        assert!(
+            result
+                .expect_err("cleartext")
+                .to_string()
+                .contains("cleartext http")
+        );
     }
 
     #[tokio::test]
@@ -223,7 +230,12 @@ mod tests {
         let body = format!(r#"{{"a":"{}"}}"#, "x".repeat(2048));
         let url = serve_once(http_response("200 OK", "", &body));
         let result: Result<serde_json::Value, _> = get_json_limited(&url, 1024).await;
-        assert!(result.expect_err("too large").contains("larger than"));
+        assert!(
+            result
+                .expect_err("too large")
+                .to_string()
+                .contains("larger than")
+        );
     }
 
     #[tokio::test]
@@ -232,14 +244,19 @@ mod tests {
         let response = format!("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{body}").into_bytes();
         let url = serve_once(response);
         let result: Result<serde_json::Value, _> = get_json_limited(&url, 1024).await;
-        assert!(result.expect_err("too large").contains("larger than"));
+        assert!(
+            result
+                .expect_err("too large")
+                .to_string()
+                .contains("larger than")
+        );
     }
 
     #[tokio::test]
     async fn rejects_an_error_status() {
         let url = serve_once(http_response("500 Internal Server Error", "", "{}"));
         let result: Result<serde_json::Value, _> = get_json_limited(&url, 1024).await;
-        assert!(result.expect_err("bad status").contains("500"));
+        assert!(result.expect_err("bad status").to_string().contains("500"));
     }
 
     #[tokio::test]
@@ -250,13 +267,18 @@ mod tests {
             "",
         ));
         let result: Result<serde_json::Value, _> = get_json_limited(&url, 1024).await;
-        assert!(result.expect_err("redirect").contains("302"));
+        assert!(result.expect_err("redirect").to_string().contains("302"));
     }
 
     #[tokio::test]
     async fn rejects_invalid_json() {
         let url = serve_once(http_response("200 OK", "", "not json"));
         let result: Result<serde_json::Value, _> = get_json_limited(&url, 1024).await;
-        assert!(result.expect_err("bad json").contains("invalid JSON"));
+        assert!(
+            result
+                .expect_err("bad json")
+                .to_string()
+                .contains("invalid JSON")
+        );
     }
 }

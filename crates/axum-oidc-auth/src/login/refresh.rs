@@ -25,7 +25,11 @@ use http::HeaderMap;
 use serde::{Serialize, de::DeserializeOwned};
 use tracing::Instrument;
 
-use crate::{error::OidcError, locks::KeyedLocks, validation::validate_and_cache_token};
+use crate::{
+    error::{OidcError, report},
+    locks::KeyedLocks,
+    validation::validate_and_cache_token,
+};
 
 use super::{
     config::LoginConfig,
@@ -309,7 +313,7 @@ where
     let mut id_token_hint = record.id_token_hint.clone();
     if let Some(id_token) = id_token {
         let issuer = crate::validation::resolve_expected_issuer(config, &doc)
-            .map_err(|e| other(&e.to_string()))?;
+            .map_err(|e| other(&report(&e)))?;
         let audience = [config.client_id.clone()];
         let validated: serde_json::Value = validate_and_cache_token(
             &shared.cache,
@@ -323,10 +327,10 @@ where
         .map_err(|e| match e {
             // The token is not acceptable. Whatever the provider sent with it cannot be trusted.
             OidcError::InvalidToken(_) | OidcError::ValidationError(_) | OidcError::MissingKid => {
-                GrantError::Refused(format!("the ID token was refused: {e}"))
+                GrantError::Refused(format!("the ID token was refused: {}", report(&e)))
             }
             // The keys could not be fetched, or the layer is not set up right. That may pass.
-            _ => other(&e.to_string()),
+            _ => other(&report(&e)),
         })?;
 
         // OpenID Connect Core, section 12.2: the ID token of a refresh is for the same subject.

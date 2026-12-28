@@ -19,7 +19,7 @@ use http_body_util::{BodyExt, Limited};
 use serde_json::Value;
 
 use crate::{
-    error::OidcError,
+    error::{OidcError, report},
     validation::{resolve_expected_issuer, validate_and_cache_token},
 };
 
@@ -168,8 +168,7 @@ async fn process(shared: &Shared, store: &dyn SessionStore, req: Request) -> Res
         form_field(&body, "logout_token").ok_or_else(|| invalid("there is no logout_token"))?;
 
     let doc = discover(shared).await.map_err(Failure::Server)?;
-    let issuer =
-        resolve_expected_issuer(config, &doc).map_err(|e| Failure::Server(e.to_string()))?;
+    let issuer = resolve_expected_issuer(config, &doc).map_err(|e| Failure::Server(report(&e)))?;
     let audience = [config.client_id.clone()];
     let claims: Value = validate_and_cache_token(
         &shared.cache,
@@ -182,10 +181,10 @@ async fn process(shared: &Shared, store: &dyn SessionStore, req: Request) -> Res
     .await
     .map_err(|e| match e {
         OidcError::InvalidToken(_) | OidcError::ValidationError(_) | OidcError::MissingKid => {
-            Failure::Invalid(format!("the logout token was refused: {e}"))
+            Failure::Invalid(format!("the logout token was refused: {}", report(&e)))
         }
         // The keys could not be fetched, or the layer is not set up right. That may pass.
-        _ => Failure::Server(e.to_string()),
+        _ => Failure::Server(report(&e)),
     })?;
 
     let checked = check_claims(&claims, unix_now()).map_err(Failure::Invalid)?;

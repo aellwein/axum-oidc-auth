@@ -11,6 +11,7 @@ use http::{HeaderMap, StatusCode, header};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 
+use crate::error::report;
 use crate::{
     cache::Cache,
     config::OidcConfiguration,
@@ -203,7 +204,7 @@ pub(super) async fn discover(shared: &Shared) -> Result<OidcConfiguration, Strin
         &shared.config,
     )
     .await
-    .map_err(|e| format!("provider configuration unavailable: {e}"))?;
+    .map_err(|e| format!("provider configuration unavailable: {}", report(&e)))?;
     for endpoint in [
         &doc.authorization_endpoint,
         &doc.token_endpoint,
@@ -605,7 +606,7 @@ where
 
     let issuer = match resolve_expected_issuer(config, &doc) {
         Ok(issuer) => issuer,
-        Err(e) => return fail(StatusCode::BAD_GATEWAY, logged(UNAVAILABLE, e)),
+        Err(e) => return fail(StatusCode::BAD_GATEWAY, logged(UNAVAILABLE, report(&e))),
     };
     let audience = [config.client_id.clone()];
     let mut claims: serde_json::Value = match validate_and_cache_token(
@@ -622,7 +623,7 @@ where
         Err(e) => {
             return fail(
                 StatusCode::UNAUTHORIZED,
-                logged("The ID token was refused.", e),
+                logged("The ID token was refused.", report(&e)),
             );
         }
     };

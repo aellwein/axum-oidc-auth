@@ -86,7 +86,7 @@ pub use builder::{
     OidcAuth, OidcAuthBuilder, UnknownHosts,
 };
 pub use cache::{Cache, CacheFuture, InMemoryCache};
-pub use error::OidcError;
+pub use error::{ErrorDetail, OidcError};
 
 /// Default JWT claims structure.
 ///
@@ -108,8 +108,7 @@ impl<S: Sync> FromRequestParts<S> for Claims {
             .cloned()
             .ok_or_else(|| {
                 OidcError::ConfigurationError(
-                    "the authentication layer is not installed for this route, or it was set up for other claims"
-                        .to_string(),
+                    "the authentication layer is not installed for this route, or it was set up for other claims".into(),
                 )
             })
     }
