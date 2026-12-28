@@ -510,6 +510,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_download_that_someone_else_claimed_without_a_result_does_not_refuse_the_token() {
+        let cache = memory_cache();
+        let jwks_uri = "https://unreachable-claimed.invalid/jwks";
+        assert!(try_claim_jwks_refresh(&cache, jwks_uri, Duration::from_secs(60)).await);
+
+        let result = validate_and_cache_token::<serde_json::Value>(
+            &cache,
+            &token_with_kid("k1"),
+            jwks_uri,
+            None,
+            None,
+            &TestConfig,
+        )
+        .await;
+
+        // It was downloaded, which fails here, instead of being refused as an unknown key.
+        assert!(matches!(result, Err(OidcError::JwksError(_))), "{result:?}");
+    }
+
+    #[tokio::test]
     async fn token_without_kid_is_rejected() {
         use base64::Engine;
         let engine = base64::engine::general_purpose::URL_SAFE_NO_PAD;

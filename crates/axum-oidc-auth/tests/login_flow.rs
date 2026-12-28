@@ -21,6 +21,7 @@ use axum_core::{
     response::{IntoResponse, Response},
 };
 use axum_oidc_auth::{
+    Host, OidcAuth,
     builder::LoginService,
     login::{ClientAuth, OptionalSession, Session},
 };
@@ -908,4 +909,65 @@ async fn the_page_does_not_name_the_address_of_a_provider_that_cannot_be_reached
     let body = response.into_body().collect().await.unwrap().to_bytes();
     let body = String::from_utf8(body.to_vec()).unwrap();
     assert!(!body.contains(&address), "{body}");
+}
+
+/// The login of a host whose discovery document is somewhere else than the provider.
+fn service_with_discovery(provider: &str, discovery_url: &str) -> Svc {
+    OidcAuth::builder()
+        .host(
+            Host::builder("127.0.0.1:3000")
+                .provider(provider)
+                .discovery_url(discovery_url)
+                .login(|login| {
+                    login
+                        .public_client(CLIENT_ID)
+                        .redirect_uri("http://127.0.0.1:3000/auth/callback")
+                        .session_secret(SECRET)
+                }),
+        )
+        .build()
+        .unwrap()
+        .login_layer::<User>()
+        .unwrap()
+        .layer(App)
+}
+
+const UNAVAILABLE: &str = "The login provider is not available. Please try again.";
+
+#[tokio::test]
+async fn a_callback_for_a_provider_with_another_issuer_is_refused_without_details() {
+    let idp = Idp::start();
+    // The issuer of the document is `idp.base`, which is not the provider URL.
+    let mut svc = service_with_discovery(
+        "https://provider.example",
+        &format!("{}/.well-known/openid-configuration", idp.base),
+    );
+
+    let (response, _) = log_in(&mut svc, &idp, "/").await;
+
+    assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+    assert_eq!(text(response).await, UNAVAILABLE);
+}
+
+#[tokio::test]
+async fn a_callback_while_the_provider_cannot_be_reached_is_refused_without_details() {
+    let idp = Idp::start();
+    let mut reachable = service_with_discovery(
+        &idp.base,
+        &format!("{}/.well-known/openid-configuration", idp.base),
+    );
+    let (login_cookie, state) = begin_login(&mut reachable, &idp, "/auth").await;
+    // A port that was free a moment ago, so nothing answers.
+    let address = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    // The same deployment, so it opens the login cookie, but it cannot get the document.
+    let mut unreachable = service_with_discovery(&idp.base, &format!("http://{address}/"));
+
+    let callback = format!("/auth/callback?code={CODE}&state={state}");
+    let response = get(&mut unreachable, &callback, &[&login_cookie]).await;
+
+    assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+    assert_eq!(text(response).await, UNAVAILABLE);
 }
