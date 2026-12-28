@@ -4,8 +4,17 @@ All notable changes to axum-oidc-auth are listed here, newest first. The format 
 
 ## Unreleased
 
+See [Migrating from 2.x](../../docs/migration.md#migrating-from-2x-to-30).
+
+### Removed
+
+- **Breaking:** `SessionStore::extend`, which the login layer never called. A store drops its implementation.
+
 ### Changed
 
+- **Breaking:** the futures of `SessionStore` borrow their keys, as the ones of `Cache` do. A caller can no longer keep a future longer than the key.
+- **Breaking:** the variants of `OidcError` hold an `ErrorDetail` instead of a `String`. It carries the error that caused the failure, which `source()` returns. `Display` no longer repeats that cause.
+- `store-conformance` no longer checks `extend`. It checks that a shorter session with the same index values does not shorten how long a longer one is found.
 - `tokio` (only its `sync` feature) and `tracing` are now dependencies also without the `sessions` feature.
 - The pages of a failed login no longer say why in detail: the reason can name internal addresses of the provider or show what a token contains. It is logged as a warning instead.
 - A request that fails on the server side (configuration, keys, cache) is logged as an error. Before, only the generic `500` showed it.
