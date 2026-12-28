@@ -61,26 +61,28 @@ struct Recording {
 }
 
 impl SessionStore for Recording {
-    fn create(&self, key: &str, session: NewSession) -> StoreFuture<'_, ()> {
+    fn create<'a>(&'a self, key: &'a str, session: NewSession) -> StoreFuture<'a, ()> {
         self.created.lock().unwrap().push(key.to_string());
         self.inner.create(key, session)
     }
-    fn load(&self, key: &str) -> StoreFuture<'_, Option<StoredSession>> {
+    fn load<'a>(&'a self, key: &'a str) -> StoreFuture<'a, Option<StoredSession>> {
         self.inner.load(key)
     }
-    fn replace(&self, key: &str, version: u64, data: Vec<u8>) -> StoreFuture<'_, ReplaceOutcome> {
+    fn replace<'a>(
+        &'a self,
+        key: &'a str,
+        version: u64,
+        data: Vec<u8>,
+    ) -> StoreFuture<'a, ReplaceOutcome> {
         self.inner.replace(key, version, data)
     }
-    fn delete(&self, key: &str) -> StoreFuture<'_, ()> {
+    fn delete<'a>(&'a self, key: &'a str) -> StoreFuture<'a, ()> {
         self.inner.delete(key)
     }
-    fn extend(&self, key: &str, ttl: Duration) -> StoreFuture<'_, bool> {
-        self.inner.extend(key, ttl)
-    }
-    fn delete_by_subject(&self, subject_key: &str) -> StoreFuture<'_, usize> {
+    fn delete_by_subject<'a>(&'a self, subject_key: &'a str) -> StoreFuture<'a, usize> {
         self.inner.delete_by_subject(subject_key)
     }
-    fn delete_by_sid(&self, sid_key: &str) -> StoreFuture<'_, usize> {
+    fn delete_by_sid<'a>(&'a self, sid_key: &'a str) -> StoreFuture<'a, usize> {
         self.inner.delete_by_sid(sid_key)
     }
 }
@@ -239,7 +241,5 @@ async fn a_lifetime_that_does_not_fit_does_not_panic() {
         .create("a", new_session("a", Duration::MAX))
         .await
         .unwrap();
-    assert!(store.load("a").await.unwrap().is_some());
-    assert!(store.extend("a", Duration::MAX).await.unwrap());
     assert!(store.load("a").await.unwrap().is_some());
 }

@@ -140,7 +140,6 @@ struct Scripts {
     create: Script,
     replace: Script,
     delete: Script,
-    extend: Script,
     delete_by_index: Script,
 }
 
@@ -150,7 +149,6 @@ impl Scripts {
             create: Script::new(include_str!("scripts/create.lua")),
             replace: Script::new(include_str!("scripts/replace.lua")),
             delete: Script::new(include_str!("scripts/delete.lua")),
-            extend: Script::new(include_str!("scripts/extend.lua")),
             delete_by_index: Script::new(include_str!("scripts/delete_by_index.lua")),
         }
     }
@@ -220,17 +218,16 @@ fn optional(value: Option<&str>) -> (&'static str, &str) {
 }
 
 impl SessionStore for RedisSessionStore {
-    fn create(&self, key: &str, session: NewSession) -> StoreFuture<'_, ()> {
-        let key = key.to_owned();
+    fn create<'a>(&'a self, key: &'a str, session: NewSession) -> StoreFuture<'a, ()> {
         Box::pin(async move {
             let mut connection = self.manager.clone();
             let (has_subject, subject) = optional(session.subject_key.as_deref());
             let (has_sid, sid) = optional(session.sid_key.as_deref());
-            let mut call = self.scripts.create.key(self.session_key(&key));
+            let mut call = self.scripts.create.key(self.session_key(key));
             call.arg(&*self.prefix)
                 .arg(session.data.as_slice())
                 .arg(millis(session.ttl))
-                .arg(&key)
+                .arg(key)
                 .arg(has_subject)
                 .arg(subject)
                 .arg(has_sid)
@@ -244,12 +241,11 @@ impl SessionStore for RedisSessionStore {
         })
     }
 
-    fn load(&self, key: &str) -> StoreFuture<'_, Option<StoredSession>> {
-        let key = key.to_owned();
+    fn load<'a>(&'a self, key: &'a str) -> StoreFuture<'a, Option<StoredSession>> {
         Box::pin(async move {
             let mut connection = self.manager.clone();
             let reply: (Option<Vec<u8>>, Option<String>) = redis::cmd("HMGET")
-                .arg(self.session_key(&key))
+                .arg(self.session_key(key))
                 .arg("d")
                 .arg("v")
                 .query_async(&mut connection)
@@ -268,16 +264,15 @@ impl SessionStore for RedisSessionStore {
         })
     }
 
-    fn replace(
-        &self,
-        key: &str,
+    fn replace<'a>(
+        &'a self,
+        key: &'a str,
         expected_version: u64,
         data: Vec<u8>,
-    ) -> StoreFuture<'_, ReplaceOutcome> {
-        let key = key.to_owned();
+    ) -> StoreFuture<'a, ReplaceOutcome> {
         Box::pin(async move {
             let mut connection = self.manager.clone();
-            let mut call = self.scripts.replace.key(self.session_key(&key));
+            let mut call = self.scripts.replace.key(self.session_key(key));
             call.arg(expected_version.to_string()).arg(data.as_slice());
             let reply: Vec<u64> = call.invoke_async(&mut connection).await.map_err(backend)?;
             match reply.as_slice() {
@@ -289,45 +284,32 @@ impl SessionStore for RedisSessionStore {
         })
     }
 
-    fn delete(&self, key: &str) -> StoreFuture<'_, ()> {
-        let key = key.to_owned();
+    fn delete<'a>(&'a self, key: &'a str) -> StoreFuture<'a, ()> {
         Box::pin(async move {
             let mut connection = self.manager.clone();
-            let mut call = self.scripts.delete.key(self.session_key(&key));
-            call.arg(&*self.prefix).arg(&key);
+            let mut call = self.scripts.delete.key(self.session_key(key));
+            call.arg(&*self.prefix).arg(key);
             let _: i64 = call.invoke_async(&mut connection).await.map_err(backend)?;
             Ok(())
         })
     }
 
-    fn extend(&self, key: &str, ttl: Duration) -> StoreFuture<'_, bool> {
-        let key = key.to_owned();
-        Box::pin(async move {
-            let mut connection = self.manager.clone();
-            let mut call = self.scripts.extend.key(self.session_key(&key));
-            call.arg(&*self.prefix).arg(millis(ttl));
-            let extended: i64 = call.invoke_async(&mut connection).await.map_err(backend)?;
-            Ok(extended == 1)
-        })
-    }
-
-    fn delete_by_subject(&self, subject_key: &str) -> StoreFuture<'_, usize> {
+    fn delete_by_subject<'a>(&'a self, subject_key: &'a str) -> StoreFuture<'a, usize> {
         self.delete_by_index("u", subject_key)
     }
 
-    fn delete_by_sid(&self, sid_key: &str) -> StoreFuture<'_, usize> {
+    fn delete_by_sid<'a>(&'a self, sid_key: &'a str) -> StoreFuture<'a, usize> {
         self.delete_by_index("i", sid_key)
     }
 }
 
 impl RedisSessionStore {
     /// Deletes the sessions of an index value. `kind` is `u` for a subject and `i` for a `sid`.
-    fn delete_by_index(&self, kind: &'static str, value: &str) -> StoreFuture<'_, usize> {
-        let value = value.to_owned();
+    fn delete_by_index<'a>(&'a self, kind: &'static str, value: &'a str) -> StoreFuture<'a, usize> {
         Box::pin(async move {
             let mut connection = self.manager.clone();
             let mut call = self.scripts.delete_by_index.prepare_invoke();
-            call.arg(&*self.prefix).arg(kind).arg(&value);
+            call.arg(&*self.prefix).arg(kind).arg(value);
             let deleted: i64 = call.invoke_async(&mut connection).await.map_err(backend)?;
             usize::try_from(deleted)
                 .map_err(|_| StoreError::backend("the server answered a delete oddly"))

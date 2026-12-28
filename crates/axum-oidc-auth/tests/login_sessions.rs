@@ -639,27 +639,29 @@ async fn the_at_hash_is_not_checked_when_no_token_is_kept() {
 struct ForgetfulStore(InMemorySessionStore);
 
 impl SessionStore for ForgetfulStore {
-    fn create(&self, key: &str, session: NewSession) -> StoreFuture<'_, ()> {
+    fn create<'a>(&'a self, key: &'a str, session: NewSession) -> StoreFuture<'a, ()> {
         let forever = NewSession::new(session.data, Duration::from_secs(24 * 3600))
             .with_index(session.subject_key, session.sid_key);
         self.0.create(key, forever)
     }
-    fn load(&self, key: &str) -> StoreFuture<'_, Option<StoredSession>> {
+    fn load<'a>(&'a self, key: &'a str) -> StoreFuture<'a, Option<StoredSession>> {
         self.0.load(key)
     }
-    fn replace(&self, key: &str, version: u64, data: Vec<u8>) -> StoreFuture<'_, ReplaceOutcome> {
+    fn replace<'a>(
+        &'a self,
+        key: &'a str,
+        version: u64,
+        data: Vec<u8>,
+    ) -> StoreFuture<'a, ReplaceOutcome> {
         self.0.replace(key, version, data)
     }
-    fn delete(&self, key: &str) -> StoreFuture<'_, ()> {
+    fn delete<'a>(&'a self, key: &'a str) -> StoreFuture<'a, ()> {
         self.0.delete(key)
     }
-    fn extend(&self, key: &str, ttl: Duration) -> StoreFuture<'_, bool> {
-        self.0.extend(key, ttl)
-    }
-    fn delete_by_subject(&self, subject_key: &str) -> StoreFuture<'_, usize> {
+    fn delete_by_subject<'a>(&'a self, subject_key: &'a str) -> StoreFuture<'a, usize> {
         self.0.delete_by_subject(subject_key)
     }
-    fn delete_by_sid(&self, sid_key: &str) -> StoreFuture<'_, usize> {
+    fn delete_by_sid<'a>(&'a self, sid_key: &'a str) -> StoreFuture<'a, usize> {
         self.0.delete_by_sid(sid_key)
     }
 }
@@ -700,9 +702,6 @@ impl SessionStore for FailingStore {
     fn delete(&self, _: &str) -> StoreFuture<'_, ()> {
         Box::pin(async { Err(StoreError::backend("down")) })
     }
-    fn extend(&self, _: &str, _: Duration) -> StoreFuture<'_, bool> {
-        Box::pin(async { Err(StoreError::backend("down")) })
-    }
     fn delete_by_subject(&self, _: &str) -> StoreFuture<'_, usize> {
         Box::pin(async { Err(StoreError::backend("down")) })
     }
@@ -727,9 +726,6 @@ impl SessionStore for GarbageStore {
     fn delete(&self, _: &str) -> StoreFuture<'_, ()> {
         self.0.fetch_add(1, Ordering::SeqCst);
         Box::pin(async { Ok(()) })
-    }
-    fn extend(&self, _: &str, _: Duration) -> StoreFuture<'_, bool> {
-        Box::pin(async { Ok(false) })
     }
     fn delete_by_subject(&self, _: &str) -> StoreFuture<'_, usize> {
         Box::pin(async { Ok(0) })
