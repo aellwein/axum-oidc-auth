@@ -114,7 +114,7 @@ pub(crate) fn resolve_expected_audience(
         Some(audience) => Ok(Some(audience)),
         None if config.allow_any_audience() => Ok(None),
         None => Err(OidcError::ConfigurationError(
-            "no expected audience configured".to_string(),
+            "no expected audience configured".into(),
         )),
     }
 }

@@ -10,6 +10,8 @@
 )]
 #![allow(dead_code)]
 
+#[path = "common/broken_cache.rs"]
+mod broken_cache;
 mod common;
 #[path = "common/setup.rs"]
 mod setup;
@@ -34,6 +36,7 @@ use axum_oidc_auth::login::{
     InMemorySessionStore, NewSession, ReplaceOutcome, Session, SessionStore, StoreError,
     StoreFuture, StoredSession,
 };
+use broken_cache::BrokenCache;
 use common::{CLIENT_ID, CODE, Idp, now};
 use http::{Method, StatusCode, header};
 use http_body_util::BodyExt;
@@ -601,4 +604,23 @@ async fn a_store_that_fails_gets_a_500_and_the_same_token_works_when_it_is_sent_
 
     assert_eq!(again.status(), StatusCode::OK);
     assert!(!alive(&mut svc, &cookie).await);
+}
+
+#[tokio::test]
+async fn a_logout_token_that_cannot_be_checked_gets_a_500_and_ends_nothing() {
+    let idp = Idp::start();
+    let cache = Arc::new(BrokenCache::default());
+    let store = Arc::new(InMemorySessionStore::new());
+    let mut svc = service(
+        config_for(&idp)
+            .with_session_store(store)
+            .with_cache(cache.clone()),
+    );
+    let cookie = log_in(&mut svc, &idp, "user-1", Some("sid-1")).await;
+    cache.garble_keys();
+
+    let response = send_token(&mut svc, &logout_token(&idp, |_| {})).await;
+
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(alive(&mut svc, &cookie).await);
 }

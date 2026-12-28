@@ -10,6 +10,8 @@
 )]
 #![allow(dead_code)]
 
+#[path = "common/broken_cache.rs"]
+mod broken_cache;
 mod common;
 #[path = "common/setup.rs"]
 mod setup;
@@ -36,6 +38,7 @@ use axum_oidc_auth::login::{
     InMemorySessionStore, NewSession, ReplaceOutcome, Session, SessionStore, StoreError,
     StoreFuture, StoredSession,
 };
+use broken_cache::BrokenCache;
 use common::{AtHash, CODE, Idp};
 use http::{Method, StatusCode, header};
 use http_body_util::BodyExt;
@@ -1131,4 +1134,34 @@ async fn the_inner_service_that_was_made_ready_is_the_one_that_is_called() {
         let response = svc.call(request).await.unwrap();
         assert!(is_redirect_to_login(&response));
     }
+}
+
+/// A refresh that returns an ID token which then cannot be checked, because of what the cache
+/// answers. The provider did its part, but the user gets no token, only the general failure.
+async fn refresh_with_a_broken_cache(spoil: fn(&BrokenCache)) {
+    let idp = idp_with_refresh(0);
+    idp.state.lock().unwrap().refresh_id_token = true;
+    let cache = Arc::new(BrokenCache::default());
+    let store = Arc::new(InMemorySessionStore::new());
+    let mut svc = service(store_config(&idp, &store).with_cache(cache.clone()));
+    let cookie = session_cookie(&mut svc, &idp).await;
+    spoil(&cache);
+
+    let shown = text(get(&mut svc, "/token", &[&cookie]).await).await;
+
+    assert_eq!(refreshes(&idp), 1);
+    assert!(
+        shown.starts_with("error:the access token has expired and could not be refreshed"),
+        "{shown}"
+    );
+}
+
+#[tokio::test]
+async fn a_refresh_whose_id_token_cannot_be_checked_gives_no_token() {
+    refresh_with_a_broken_cache(BrokenCache::garble_keys).await;
+}
+
+#[tokio::test]
+async fn a_refresh_with_an_unexpected_issuer_gives_no_token() {
+    refresh_with_a_broken_cache(BrokenCache::change_issuer).await;
 }

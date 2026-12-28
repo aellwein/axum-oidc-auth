@@ -11,7 +11,7 @@ use serde::de::DeserializeOwned;
 use crate::{
     cache::{Cache, ConfigCacheKey, JwkCacheKey, TokenCacheKey},
     config::{AuthenticationConfigProvider, OidcConfiguration},
-    error::OidcError,
+    error::{ErrorDetail, OidcError},
     fetch::{MAX_DOCUMENT_BYTES, get_json_limited},
     jwks::{fetch_and_cache_jwks, validate_token_with_jwk},
     locks::KeyedLocks,
@@ -47,7 +47,7 @@ pub(crate) fn resolve_expected_issuer<'a>(
         Ok(&config_doc.issuer)
     } else {
         Err(OidcError::ConfigurationError(
-            "issuer in the discovery document does not match the provider URL".to_string(),
+            "issuer in the discovery document does not match the provider URL".into(),
         ))
     }
 }
@@ -91,7 +91,10 @@ async fn cached_jwk(cache: &Arc<dyn Cache>, key: &JwkCacheKey) -> Result<Option<
         .await
         .map(|jwk| {
             serde_json::from_str(&jwk).map_err(|e| {
-                OidcError::CacheError(format!("Failed to deserialize cached JWK: {e}"))
+                OidcError::CacheError(ErrorDetail::with_source(
+                    "Failed to deserialize cached JWK",
+                    e,
+                ))
             })
         })
         .transpose()
@@ -128,11 +131,11 @@ async fn signing_key(
     if !try_claim_jwks_refresh(cache, jwks_uri, cooldown).await {
         match cache.get(&state_key).await.as_deref() {
             Some(JWKS_OK) => {
-                return Err(OidcError::InvalidToken("unknown signing key".to_string()));
+                return Err(OidcError::InvalidToken("unknown signing key".into()));
             }
             Some(JWKS_FAILED) => {
                 return Err(OidcError::JwksError(
-                    "the last download of the JWKS failed".to_string(),
+                    "the last download of the JWKS failed".into(),
                 ));
             }
             // Another instance that shares the cache is downloading, or a request was dropped
@@ -176,14 +179,22 @@ pub(crate) async fn get_oidc_config(
     // Try cache first
     if let Some(cached_config) = cache.get(config_cache_key.as_str()).await {
         return serde_json::from_str(&cached_config).map_err(|e| {
-            OidcError::CacheError(format!("Failed to deserialize cached config: {e}"))
+            OidcError::CacheError(ErrorDetail::with_source(
+                "Failed to deserialize cached config",
+                e,
+            ))
         });
     }
 
     // Cache miss - fetch from remote
     let config_doc: OidcConfiguration = get_json_limited(config_url, MAX_DOCUMENT_BYTES)
         .await
-        .map_err(|e| OidcError::ConfigurationError(format!("Failed to fetch OIDC config: {e}")))?;
+        .map_err(|e| {
+            OidcError::ConfigurationError(ErrorDetail::with_source(
+                "Failed to fetch OIDC config",
+                e,
+            ))
+        })?;
 
     // Cache the result
     if let Ok(serialized) = serde_json::to_string(&config_doc) {
@@ -237,14 +248,18 @@ where
     // Check token cache first
     if let Some(cached_claims) = cache.get(token_cache_key.as_str()).await {
         let claims = serde_json::from_str(&cached_claims).map_err(|e| {
-            OidcError::CacheError(format!("Failed to deserialize cached token: {e}"))
+            OidcError::CacheError(ErrorDetail::with_source(
+                "Failed to deserialize cached token",
+                e,
+            ))
         })?;
         return typed_claims(claims);
     }
 
     // Extract kid from token header
-    let header = decode_header(token)
-        .map_err(|e| OidcError::InvalidToken(format!("Failed to decode JWT header: {e}")))?;
+    let header = decode_header(token).map_err(|e| {
+        OidcError::InvalidToken(ErrorDetail::with_source("Failed to decode JWT header", e))
+    })?;
 
     let kid = header.kid.ok_or(OidcError::MissingKid)?;
 
@@ -275,8 +290,9 @@ where
 
 /// Reads the claims of a validated token as the type of the application.
 fn typed_claims<T: DeserializeOwned>(claims: serde_json::Value) -> Result<T, OidcError> {
-    serde_json::from_value(claims)
-        .map_err(|e| OidcError::ValidationError(format!("JWT validation failed: {e}")))
+    serde_json::from_value(claims).map_err(|e| {
+        OidcError::ValidationError(ErrorDetail::with_source("JWT validation failed", e))
+    })
 }
 
 #[cfg(test)]
