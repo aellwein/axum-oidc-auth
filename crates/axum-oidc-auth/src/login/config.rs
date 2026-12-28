@@ -634,6 +634,18 @@ mod tests {
     }
 
     #[test]
+    fn a_configured_discovery_url_is_reported() {
+        let config = config("https://app.example/cb").unwrap();
+        assert_eq!(config.get_openid_configuration_url(), None);
+
+        let config = config.with_openid_configuration_url("https://idp.example/discovery");
+        assert_eq!(
+            config.get_openid_configuration_url(),
+            Some("https://idp.example/discovery")
+        );
+    }
+
+    #[test]
     fn the_audience_is_the_client_id() {
         let config = config("https://app.example/cb").unwrap();
         assert_eq!(

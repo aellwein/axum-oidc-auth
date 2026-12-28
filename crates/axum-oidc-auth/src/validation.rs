@@ -415,6 +415,18 @@ mod tests {
     }
 
     #[test]
+    fn the_test_settings_leave_the_discovery_url_to_the_default() {
+        assert_eq!(TestConfig.get_openid_configuration_url(), None);
+        for config in [
+            &PinnedIssuerConfig as &dyn AuthenticationConfigProvider,
+            &NoTokenCacheConfig,
+        ] {
+            assert_eq!(config.get_provider_url(), "https://example.com");
+            assert_eq!(config.get_openid_configuration_url(), None);
+        }
+    }
+
+    #[test]
     fn long_lived_tokens_are_cached_only_up_to_the_maximum() {
         let ttl = token_cache_ttl(&token_expiring_in(86_400), &TestConfig);
         assert_eq!(ttl, crate::config::DEFAULT_TOKEN_TTL);

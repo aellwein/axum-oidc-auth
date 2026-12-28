@@ -181,6 +181,20 @@ mod tests {
     }
 
     #[test]
+    fn the_settings_name_a_provider_only_if_one_is_configured() {
+        assert_eq!(DefaultSettings.get_provider_url(), "");
+        assert_eq!(DefaultSettings.get_openid_configuration_url(), None);
+        assert_eq!(DefaultSettings.get_expected_audience(), None);
+
+        let config = Config {
+            audience: None,
+            allow_any: false,
+        };
+        assert_eq!(config.get_provider_url(), "https://issuer.example");
+        assert_eq!(config.get_openid_configuration_url(), None);
+    }
+
+    #[test]
     fn configured_audience_is_enforced() {
         let config = Config {
             audience: audience(&["api"]),
