@@ -5,7 +5,7 @@ use std::{future::Future, marker::PhantomData, pin::Pin, sync::Arc};
 use axum_core::{extract::Request, response::Response};
 use http::Method;
 use serde::{Serialize, de::DeserializeOwned};
-use tower::{BoxError, Layer, Service};
+use tower::Service;
 
 use crate::cache::Cache;
 
@@ -38,15 +38,6 @@ pub struct OidcLoginLayer<T> {
     _claims: PhantomData<fn() -> T>,
 }
 
-impl<T> Clone for OidcLoginLayer<T> {
-    fn clone(&self) -> Self {
-        Self {
-            shared: Arc::clone(&self.shared),
-            _claims: PhantomData,
-        }
-    }
-}
-
 impl<T> OidcLoginLayer<T> {
     /// Creates the layer with a custom cache for the provider's configuration and keys.
     #[must_use]
@@ -63,59 +54,19 @@ impl<T> OidcLoginLayer<T> {
             _claims: PhantomData,
         }
     }
-}
-
-impl<S, T> Layer<S> for OidcLoginLayer<T> {
-    type Service = OidcLoginService<S, T>;
-
-    fn layer(&self, inner: S) -> Self::Service {
-        OidcLoginService {
-            inner,
-            shared: Arc::clone(&self.shared),
-            _claims: PhantomData,
-        }
-    }
-}
-
-/// The service created by [`OidcLoginLayer`].
-pub struct OidcLoginService<S, T> {
-    inner: S,
-    shared: Arc<Shared>,
-    _claims: PhantomData<fn() -> T>,
-}
-
-impl<S: Clone, T> Clone for OidcLoginService<S, T> {
-    fn clone(&self) -> Self {
-        Self {
-            inner: self.inner.clone(),
-            shared: Arc::clone(&self.shared),
-            _claims: PhantomData,
-        }
-    }
-}
-
-impl<S, T> Service<Request> for OidcLoginService<S, T>
-where
-    S: Service<Request, Response = Response> + Send + Clone + 'static,
-    S::Future: Send + 'static,
-    S::Error: Into<BoxError>,
-    T: DeserializeOwned + Serialize + Clone + Send + Sync + 'static,
-{
-    type Response = S::Response;
-    type Error = S::Error;
-    type Future = Pin<Box<dyn Future<Output = Result<Self::Response, Self::Error>> + Send>>;
-
-    fn poll_ready(
-        &mut self,
-        cx: &mut std::task::Context<'_>,
-    ) -> std::task::Poll<Result<(), Self::Error>> {
-        self.inner.poll_ready(cx)
-    }
-
-    fn call(&mut self, mut req: Request) -> Self::Future {
-        // Call the service that was made ready, and leave a fresh clone behind.
-        let clone = self.inner.clone();
-        let mut inner = std::mem::replace(&mut self.inner, clone);
+    /// Serves a request: a login route, or `inner` with the session of the request.
+    ///
+    /// `inner` is called without `poll_ready`, so it has to be the service that was made ready.
+    pub(crate) fn serve<S>(
+        &self,
+        mut inner: S,
+        mut req: Request,
+    ) -> Pin<Box<dyn Future<Output = Result<Response, S::Error>> + Send>>
+    where
+        S: Service<Request, Response = Response> + Send + 'static,
+        S::Future: Send + 'static,
+        T: DeserializeOwned + Serialize + Clone + Send + Sync + 'static,
+    {
         let shared = Arc::clone(&self.shared);
 
         Box::pin(async move {

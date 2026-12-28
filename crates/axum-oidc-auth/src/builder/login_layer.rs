@@ -95,8 +95,8 @@ where
 
     fn call(&mut self, req: Request) -> Self::Future {
         match self.hosts.dispatch(&req) {
-            // The service of the host is made around the inner service that is ready.
-            Dispatch::Host(layer) => layer.layer(take_ready(&mut self.inner)).call(req),
+            // The login of the host serves the request with the inner service that is ready.
+            Dispatch::Host(layer) => layer.serve(take_ready(&mut self.inner), req),
             // A health probe for an unknown host: no session, and only the paths that were listed.
             Dispatch::Open => {
                 let mut inner = take_ready(&mut self.inner);
