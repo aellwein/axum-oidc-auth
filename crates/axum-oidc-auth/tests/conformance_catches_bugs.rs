@@ -28,12 +28,8 @@ enum Fault {
     DeleteDoesNothing,
     /// `replace` creates a session that is gone.
     ReplaceResurrects,
-    /// `extend` says yes for a session that is not there.
-    ExtendSaysYes,
     /// Sessions never expire.
     NoExpiry,
-    /// `extend` does nothing, and says yes.
-    ExtendDoesNothing,
     /// `delete_by_subject` finds nothing.
     SubjectIndexFindsNothing,
     /// `delete_by_sid` finds nothing.
@@ -63,7 +59,7 @@ impl Faulty {
 }
 
 impl SessionStore for Faulty {
-    fn create(&self, key: &str, session: NewSession) -> StoreFuture<'_, ()> {
+    fn create<'a>(&'a self, key: &'a str, session: NewSession) -> StoreFuture<'a, ()> {
         let key = key.to_string();
         Box::pin(async move {
             let session = match self.fault {
@@ -87,10 +83,15 @@ impl SessionStore for Faulty {
             self.inner.create(&key, session).await
         })
     }
-    fn load(&self, key: &str) -> StoreFuture<'_, Option<StoredSession>> {
+    fn load<'a>(&'a self, key: &'a str) -> StoreFuture<'a, Option<StoredSession>> {
         self.inner.load(key)
     }
-    fn replace(&self, key: &str, version: u64, data: Vec<u8>) -> StoreFuture<'_, ReplaceOutcome> {
+    fn replace<'a>(
+        &'a self,
+        key: &'a str,
+        version: u64,
+        data: Vec<u8>,
+    ) -> StoreFuture<'a, ReplaceOutcome> {
         let key = key.to_string();
         Box::pin(async move {
             match self.fault {
@@ -118,26 +119,13 @@ impl SessionStore for Faulty {
             }
         })
     }
-    fn delete(&self, key: &str) -> StoreFuture<'_, ()> {
+    fn delete<'a>(&'a self, key: &'a str) -> StoreFuture<'a, ()> {
         if matches!(self.fault, Fault::DeleteDoesNothing) {
             return Box::pin(async { Ok(()) });
         }
         self.inner.delete(key)
     }
-    fn extend(&self, key: &str, ttl: Duration) -> StoreFuture<'_, bool> {
-        match self.fault {
-            Fault::ExtendSaysYes => {
-                let key = key.to_string();
-                Box::pin(async move {
-                    self.inner.extend(&key, ttl).await?;
-                    Ok(true)
-                })
-            }
-            Fault::ExtendDoesNothing => Box::pin(async { Ok(true) }),
-            _ => self.inner.extend(key, ttl),
-        }
-    }
-    fn delete_by_subject(&self, subject_key: &str) -> StoreFuture<'_, usize> {
+    fn delete_by_subject<'a>(&'a self, subject_key: &'a str) -> StoreFuture<'a, usize> {
         match self.fault {
             Fault::SubjectIndexFindsNothing => Box::pin(async { Ok(0) }),
             Fault::SubjectDeletesTooMuch => {
@@ -151,7 +139,7 @@ impl SessionStore for Faulty {
             _ => self.inner.delete_by_subject(subject_key),
         }
     }
-    fn delete_by_sid(&self, sid_key: &str) -> StoreFuture<'_, usize> {
+    fn delete_by_sid<'a>(&'a self, sid_key: &'a str) -> StoreFuture<'a, usize> {
         match self.fault {
             Fault::SidIndexFindsNothing => Box::pin(async { Ok(0) }),
             Fault::SidCountsAndKeeps => {
@@ -219,7 +207,6 @@ async fn the_contract_check_finds_the_faults_of_the_basic_rules() {
         Fault::CreateOverwrites,
         Fault::DeleteDoesNothing,
         Fault::ReplaceResurrects,
-        Fault::ExtendSaysYes,
         Fault::DataIsCutAtZero,
     ] {
         caught(fault, contract).await;
@@ -228,11 +215,7 @@ async fn the_contract_check_finds_the_faults_of_the_basic_rules() {
 
 #[tokio::test]
 async fn the_expiry_check_finds_the_faults_about_time() {
-    for fault in [
-        Fault::NoExpiry,
-        Fault::ExtendDoesNothing,
-        Fault::ReplaceResurrects,
-    ] {
+    for fault in [Fault::NoExpiry, Fault::ReplaceResurrects] {
         caught(fault, expiry).await;
     }
 }
@@ -254,7 +237,6 @@ async fn the_index_check_finds_the_faults_of_the_index() {
 async fn the_index_expiry_check_finds_the_faults_of_the_index_over_time() {
     for fault in [
         Fault::NoExpiry,
-        Fault::ExtendDoesNothing,
         Fault::IndexIsDropped,
         Fault::SidCountsAndKeeps,
     ] {

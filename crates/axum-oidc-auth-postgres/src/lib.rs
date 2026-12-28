@@ -142,7 +142,6 @@ struct Statements {
     replace: Arc<str>,
     exists: Arc<str>,
     delete: Arc<str>,
-    extend: Arc<str>,
     delete_by_subject: Arc<str>,
     delete_by_sid: Arc<str>,
     delete_expired: Arc<str>,
@@ -185,10 +184,6 @@ impl Statements {
                 "SELECT 1 FROM \"{table}\" WHERE key = $1 AND expires_at > now()"
             )),
             delete: shared(format!("DELETE FROM \"{table}\" WHERE key = $1")),
-            extend: shared(format!(
-                "UPDATE \"{table}\" SET expires_at = now() + $2 * INTERVAL '1 millisecond' \
-                 WHERE key = $1 AND expires_at > now()"
-            )),
             delete_by_subject: shared(format!(
                 "DELETE FROM \"{table}\" WHERE subject_key = $1 AND expires_at > now()"
             )),
@@ -364,8 +359,7 @@ fn version_of(version: i64) -> Result<u64, StoreError> {
 }
 
 impl SessionStore for PostgresSessionStore {
-    fn create(&self, key: &str, session: NewSession) -> StoreFuture<'_, ()> {
-        let key = key.to_owned();
+    fn create<'a>(&'a self, key: &'a str, session: NewSession) -> StoreFuture<'a, ()> {
         Box::pin(async move {
             let done = sqlx::query(audited(&self.statements.create))
                 .bind(key)
@@ -385,8 +379,7 @@ impl SessionStore for PostgresSessionStore {
         })
     }
 
-    fn load(&self, key: &str) -> StoreFuture<'_, Option<StoredSession>> {
-        let key = key.to_owned();
+    fn load<'a>(&'a self, key: &'a str) -> StoreFuture<'a, Option<StoredSession>> {
         Box::pin(async move {
             let row: Option<(Vec<u8>, i64)> = sqlx::query_as(audited(&self.statements.load))
                 .bind(key)
@@ -398,18 +391,17 @@ impl SessionStore for PostgresSessionStore {
         })
     }
 
-    fn replace(
-        &self,
-        key: &str,
+    fn replace<'a>(
+        &'a self,
+        key: &'a str,
         expected_version: u64,
         data: Vec<u8>,
-    ) -> StoreFuture<'_, ReplaceOutcome> {
-        let key = key.to_owned();
+    ) -> StoreFuture<'a, ReplaceOutcome> {
         Box::pin(async move {
             // No stored version is negative, so one that does not fit matches nothing.
             let expected = i64::try_from(expected_version).unwrap_or(-1);
             let replaced: Option<(i64,)> = sqlx::query_as(audited(&self.statements.replace))
-                .bind(&key)
+                .bind(key)
                 .bind(expected)
                 .bind(data)
                 .fetch_optional(&self.pool)
@@ -433,8 +425,7 @@ impl SessionStore for PostgresSessionStore {
         })
     }
 
-    fn delete(&self, key: &str) -> StoreFuture<'_, ()> {
-        let key = key.to_owned();
+    fn delete<'a>(&'a self, key: &'a str) -> StoreFuture<'a, ()> {
         Box::pin(async move {
             sqlx::query(audited(&self.statements.delete))
                 .bind(key)
@@ -445,24 +436,11 @@ impl SessionStore for PostgresSessionStore {
         })
     }
 
-    fn extend(&self, key: &str, ttl: Duration) -> StoreFuture<'_, bool> {
-        let key = key.to_owned();
-        Box::pin(async move {
-            let done = sqlx::query(audited(&self.statements.extend))
-                .bind(key)
-                .bind(millis(ttl))
-                .execute(&self.pool)
-                .await
-                .map_err(backend)?;
-            Ok(done.rows_affected() == 1)
-        })
-    }
-
-    fn delete_by_subject(&self, subject_key: &str) -> StoreFuture<'_, usize> {
+    fn delete_by_subject<'a>(&'a self, subject_key: &'a str) -> StoreFuture<'a, usize> {
         self.delete_by_index(&self.statements.delete_by_subject, subject_key)
     }
 
-    fn delete_by_sid(&self, sid_key: &str) -> StoreFuture<'_, usize> {
+    fn delete_by_sid<'a>(&'a self, sid_key: &'a str) -> StoreFuture<'a, usize> {
         self.delete_by_index(&self.statements.delete_by_sid, sid_key)
     }
 }

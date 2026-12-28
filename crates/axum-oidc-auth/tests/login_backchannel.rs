@@ -22,7 +22,6 @@ use std::{
         Arc,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
-    time::Duration,
 };
 
 use axum_core::{
@@ -548,28 +547,30 @@ struct FlakyStore {
 }
 
 impl SessionStore for FlakyStore {
-    fn create(&self, key: &str, session: NewSession) -> StoreFuture<'_, ()> {
+    fn create<'a>(&'a self, key: &'a str, session: NewSession) -> StoreFuture<'a, ()> {
         self.inner.create(key, session)
     }
-    fn load(&self, key: &str) -> StoreFuture<'_, Option<StoredSession>> {
+    fn load<'a>(&'a self, key: &'a str) -> StoreFuture<'a, Option<StoredSession>> {
         self.inner.load(key)
     }
-    fn replace(&self, key: &str, version: u64, data: Vec<u8>) -> StoreFuture<'_, ReplaceOutcome> {
+    fn replace<'a>(
+        &'a self,
+        key: &'a str,
+        version: u64,
+        data: Vec<u8>,
+    ) -> StoreFuture<'a, ReplaceOutcome> {
         self.inner.replace(key, version, data)
     }
-    fn delete(&self, key: &str) -> StoreFuture<'_, ()> {
+    fn delete<'a>(&'a self, key: &'a str) -> StoreFuture<'a, ()> {
         self.inner.delete(key)
     }
-    fn extend(&self, key: &str, ttl: Duration) -> StoreFuture<'_, bool> {
-        self.inner.extend(key, ttl)
-    }
-    fn delete_by_subject(&self, subject_key: &str) -> StoreFuture<'_, usize> {
+    fn delete_by_subject<'a>(&'a self, subject_key: &'a str) -> StoreFuture<'a, usize> {
         if self.fail.load(Ordering::SeqCst) {
             return Box::pin(async { Err(StoreError::backend("db-password-hunter2 down")) });
         }
         self.inner.delete_by_subject(subject_key)
     }
-    fn delete_by_sid(&self, sid_key: &str) -> StoreFuture<'_, usize> {
+    fn delete_by_sid<'a>(&'a self, sid_key: &'a str) -> StoreFuture<'a, usize> {
         if self.fail.load(Ordering::SeqCst) {
             return Box::pin(async { Err(StoreError::backend("db-password-hunter2 down")) });
         }

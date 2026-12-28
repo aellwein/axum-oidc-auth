@@ -130,8 +130,7 @@ pub enum ReplaceOutcome {
 /// * [`replace`](Self::replace) must be atomic: it writes only if the stored version is the
 ///   expected one. This is what lets several requests, and several instances, refresh the same
 ///   session without overwriting each other.
-/// * A session that is gone, deleted or expired must stay gone. `replace` and
-///   [`extend`](Self::extend) never bring it back.
+/// * A session that is gone, deleted or expired must stay gone. `replace` never brings it back.
 /// * Expiry is the store's job. A session past its expiry is not returned by
 ///   [`load`](Self::load), and it does not stop a [`create`](Self::create) under its key.
 /// * The keys are opaque strings that the layer derives from the session identifier. The data is
@@ -147,43 +146,38 @@ pub trait SessionStore: Send + Sync + 'static {
     /// # Errors
     /// [`StoreError::AlreadyExists`] if a live session has this key. An expired session does not
     /// count.
-    fn create(&self, key: &str, session: NewSession) -> StoreFuture<'_, ()>;
+    fn create<'a>(&'a self, key: &'a str, session: NewSession) -> StoreFuture<'a, ()>;
 
     /// Returns the session under `key`, or `None` if there is none or it has expired.
-    fn load(&self, key: &str) -> StoreFuture<'_, Option<StoredSession>>;
+    fn load<'a>(&'a self, key: &'a str) -> StoreFuture<'a, Option<StoredSession>>;
 
     /// Replaces the data of the session under `key` if its version is `expected_version`.
     ///
     /// The expiry stays as it is, and the version goes up by one. The check and the write are one
     /// atomic step. A session that is gone is never created by this call.
-    fn replace(
-        &self,
-        key: &str,
+    fn replace<'a>(
+        &'a self,
+        key: &'a str,
         expected_version: u64,
         data: Vec<u8>,
-    ) -> StoreFuture<'_, ReplaceOutcome>;
+    ) -> StoreFuture<'a, ReplaceOutcome>;
 
     /// Deletes the session under `key`. Deleting a session that is not there is not an error.
-    fn delete(&self, key: &str) -> StoreFuture<'_, ()>;
-
-    /// Sets the expiry of the session under `key` to `ttl` from now.
-    ///
-    /// Returns `false`, and changes nothing, if the session is gone or has expired.
-    fn extend(&self, key: &str, ttl: Duration) -> StoreFuture<'_, bool>;
+    fn delete<'a>(&'a self, key: &'a str) -> StoreFuture<'a, ()>;
 
     /// Deletes every live session that was created with this `subject_key`, and returns how many
     /// there were. This is how a back-channel logout ends all the sessions of a user.
     ///
     /// A key that no session has is not an error, and the answer is 0. Expired sessions do not
     /// count.
-    fn delete_by_subject(&self, subject_key: &str) -> StoreFuture<'_, usize>;
+    fn delete_by_subject<'a>(&'a self, subject_key: &'a str) -> StoreFuture<'a, usize>;
 
     /// Deletes every live session that was created with this `sid_key`, and returns how many
     /// there were. This is how a back-channel logout ends one session of a user at the provider.
     ///
     /// A key that no session has is not an error, and the answer is 0. Expired sessions do not
     /// count.
-    fn delete_by_sid(&self, sid_key: &str) -> StoreFuture<'_, usize>;
+    fn delete_by_sid<'a>(&'a self, sid_key: &'a str) -> StoreFuture<'a, usize>;
 }
 
 /// The default number of sessions that [`InMemorySessionStore`] holds.
@@ -312,12 +306,11 @@ impl InMemorySessionStore {
 }
 
 impl SessionStore for InMemorySessionStore {
-    fn create(&self, key: &str, session: NewSession) -> StoreFuture<'_, ()> {
-        let key = key.to_owned();
+    fn create<'a>(&'a self, key: &'a str, session: NewSession) -> StoreFuture<'a, ()> {
         Box::pin(async move {
             let now = Instant::now();
             let mut storage = self.lock();
-            if storage.live(&key, now).is_some() {
+            if storage.live(key, now).is_some() {
                 return Err(StoreError::AlreadyExists);
             }
             if storage.sessions.len() >= self.capacity {
@@ -336,7 +329,7 @@ impl SessionStore for InMemorySessionStore {
                 storage.sessions.remove(&soonest);
             }
             storage.sessions.insert(
-                key,
+                key.to_owned(),
                 Entry {
                     data: session.data,
                     version: 1,
@@ -353,28 +346,26 @@ impl SessionStore for InMemorySessionStore {
         })
     }
 
-    fn load(&self, key: &str) -> StoreFuture<'_, Option<StoredSession>> {
-        let key = key.to_owned();
+    fn load<'a>(&'a self, key: &'a str) -> StoreFuture<'a, Option<StoredSession>> {
         Box::pin(async move {
             let now = Instant::now();
             Ok(self
                 .lock()
-                .live(&key, now)
+                .live(key, now)
                 .map(|entry| StoredSession::new(entry.data.clone(), entry.version)))
         })
     }
 
-    fn replace(
-        &self,
-        key: &str,
+    fn replace<'a>(
+        &'a self,
+        key: &'a str,
         expected_version: u64,
         data: Vec<u8>,
-    ) -> StoreFuture<'_, ReplaceOutcome> {
-        let key = key.to_owned();
+    ) -> StoreFuture<'a, ReplaceOutcome> {
         Box::pin(async move {
             let now = Instant::now();
             let mut storage = self.lock();
-            let Some(entry) = storage.live(&key, now) else {
+            let Some(entry) = storage.live(key, now) else {
                 return Ok(ReplaceOutcome::NotFound);
             };
             if entry.version != expected_version {
@@ -388,39 +379,25 @@ impl SessionStore for InMemorySessionStore {
         })
     }
 
-    fn delete(&self, key: &str) -> StoreFuture<'_, ()> {
-        let key = key.to_owned();
+    fn delete<'a>(&'a self, key: &'a str) -> StoreFuture<'a, ()> {
         Box::pin(async move {
-            self.lock().sessions.remove(&key);
+            self.lock().sessions.remove(key);
             Ok(())
         })
     }
 
-    fn extend(&self, key: &str, ttl: Duration) -> StoreFuture<'_, bool> {
-        let key = key.to_owned();
+    fn delete_by_subject<'a>(&'a self, subject_key: &'a str) -> StoreFuture<'a, usize> {
         Box::pin(async move {
-            let now = Instant::now();
-            Ok(self.lock().live(&key, now).is_some_and(|entry| {
-                entry.expires_at = crate::clock::deadline(now, ttl);
-                true
+            Ok(self.lock().delete_where(Instant::now(), |entry| {
+                entry.subject_key.as_deref() == Some(subject_key)
             }))
         })
     }
 
-    fn delete_by_subject(&self, subject_key: &str) -> StoreFuture<'_, usize> {
-        let subject_key = subject_key.to_owned();
+    fn delete_by_sid<'a>(&'a self, sid_key: &'a str) -> StoreFuture<'a, usize> {
         Box::pin(async move {
             Ok(self.lock().delete_where(Instant::now(), |entry| {
-                entry.subject_key.as_deref() == Some(subject_key.as_str())
-            }))
-        })
-    }
-
-    fn delete_by_sid(&self, sid_key: &str) -> StoreFuture<'_, usize> {
-        let sid_key = sid_key.to_owned();
-        Box::pin(async move {
-            Ok(self.lock().delete_where(Instant::now(), |entry| {
-                entry.sid_key.as_deref() == Some(sid_key.as_str())
+                entry.sid_key.as_deref() == Some(sid_key)
             }))
         })
     }

@@ -135,26 +135,6 @@ async fn a_session_without_an_index_has_no_sets() {
 }
 
 #[tokio::test]
-async fn extend_keeps_the_index_sets_alive_as_long_as_the_session() {
-    let (store, mut manager, prefix) = need!("extend");
-    store
-        .create("k", indexed("x", Duration::from_secs(5), "user", "sid"))
-        .await
-        .unwrap();
-
-    assert!(store.extend("k", Duration::from_secs(600)).await.unwrap());
-
-    for set in [format!("{prefix}:u:user"), format!("{prefix}:i:sid")] {
-        let ttl: i64 = manager.pttl(&set).await.unwrap();
-        assert!(ttl > 500_000, "{set}: {ttl}");
-    }
-    // Shortening the lifetime does not cut the sets short, they only live longer than needed.
-    assert!(store.extend("k", Duration::from_secs(60)).await.unwrap());
-    let ttl: i64 = manager.pttl(format!("{prefix}:s:k")).await.unwrap();
-    assert!(ttl <= 60_000, "{ttl}");
-}
-
-#[tokio::test]
 async fn a_replace_keeps_the_expiry_and_the_index() {
     let (store, mut manager, prefix) = need!("replace");
     store
@@ -229,7 +209,6 @@ async fn a_lifetime_that_does_not_fit_is_cut_and_does_not_fail() {
         .await
         .unwrap();
     assert!(store.load("k").await.unwrap().is_some());
-    assert!(store.extend("k", Duration::MAX).await.unwrap());
     let ttl: i64 = manager.pttl(format!("{prefix}:s:k")).await.unwrap();
     assert!(ttl > 3_000_000_000_000, "{ttl}");
 }
@@ -352,7 +331,6 @@ async fn a_server_that_cannot_be_reached_is_a_backend_error_and_does_not_panic()
     let loaded = store.load("k").await;
     let replaced = store.replace("k", 1, b"y".to_vec()).await;
     let deleted = store.delete("k").await;
-    let extended = store.extend("k", LONG).await;
     let by_subject = store.delete_by_subject("u").await;
     let by_sid = store.delete_by_sid("s").await;
 
@@ -360,7 +338,6 @@ async fn a_server_that_cannot_be_reached_is_a_backend_error_and_does_not_panic()
     assert!(matches!(loaded, Err(StoreError::Backend(_))));
     assert!(matches!(replaced, Err(StoreError::Backend(_))));
     assert!(matches!(deleted, Err(StoreError::Backend(_))));
-    assert!(matches!(extended, Err(StoreError::Backend(_))));
     assert!(matches!(by_subject, Err(StoreError::Backend(_))));
     assert!(matches!(by_sid, Err(StoreError::Backend(_))));
 }

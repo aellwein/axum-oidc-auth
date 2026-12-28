@@ -121,7 +121,6 @@ async fn lifetimes_and_versions_at_the_limits_are_no_errors() {
         .create("forever", session("a", Duration::MAX))
         .await
         .unwrap();
-    assert!(db.store.extend("forever", Duration::MAX).await.unwrap());
     assert!(db.store.load("forever").await.unwrap().is_some());
     assert_eq!(
         db.store
@@ -200,7 +199,6 @@ async fn a_database_that_cannot_be_used_is_a_backend_error() {
         store.load("k").await.err(),
         store.replace("k", 1, Vec::new()).await.err(),
         store.delete("k").await.err(),
-        store.extend("k", LONG).await.err(),
         store.delete_by_subject("s").await.err(),
         store.delete_by_sid("s").await.err(),
         store.delete_expired().await.err(),

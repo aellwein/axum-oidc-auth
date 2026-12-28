@@ -114,13 +114,12 @@ pub async fn check_store_contract(store: &dyn SessionStore) {
     let names = Names::new("contract");
     let (missing, a, b) = (names.key("missing"), names.key("a"), names.key("b"));
 
-    // Nothing there: reading, replacing, extending and deleting are quiet.
+    // Nothing there: reading, replacing and deleting are quiet.
     assert_eq!(store.load(&missing).await.unwrap(), None);
     assert_eq!(
         store.replace(&missing, 1, b"x".to_vec()).await.unwrap(),
         ReplaceOutcome::NotFound
     );
-    assert!(!store.extend(&missing, LONG).await.unwrap());
     store.delete(&missing).await.unwrap();
 
     // A new session has version 1, and a second create under the key is refused.
@@ -175,14 +174,13 @@ pub async fn check_store_contract(store: &dyn SessionStore) {
         Some(StoredSession::new(all_bytes, 3))
     );
 
-    // A deleted session stays deleted. Neither replace nor extend brings it back.
+    // A deleted session stays deleted. A replace does not bring it back.
     store.delete(&a).await.unwrap();
     assert_eq!(store.load(&a).await.unwrap(), None);
     assert_eq!(
         store.replace(&a, 3, b"back".to_vec()).await.unwrap(),
         ReplaceOutcome::NotFound
     );
-    assert!(!store.extend(&a, LONG).await.unwrap());
     assert_eq!(store.load(&a).await.unwrap(), None);
     // The key can be used again, and starts at version 1.
     store.create(&a, new_session("fresh", LONG)).await.unwrap();
@@ -191,8 +189,8 @@ pub async fn check_store_contract(store: &dyn SessionStore) {
     names.clean_up(store).await;
 }
 
-/// The rules about time: an expired session is gone for every operation, `extend` keeps a session
-/// alive, and `replace` does not move the expiry.
+/// The rules about time: an expired session is gone for every operation, and `replace` does not
+/// move the expiry.
 ///
 /// # Panics
 /// If the store breaks a rule.
@@ -201,13 +199,8 @@ pub async fn check_store_expiry(store: &dyn SessionStore) {
     // An expired session is gone. Every operation below meets its own expired session first, so
     // none of them can rely on another one having cleaned up.
     let short = Duration::from_secs(1);
-    let (load, replace, extend, create) = (
-        names.key("load"),
-        names.key("replace"),
-        names.key("extend"),
-        names.key("create"),
-    );
-    for key in [&load, &replace, &extend, &create] {
+    let (load, replace, create) = (names.key("load"), names.key("replace"), names.key("create"));
+    for key in [&load, &replace, &create] {
         store.create(key, new_session("soon", short)).await.unwrap();
     }
     assert!(store.load(&load).await.unwrap().is_some());
@@ -218,25 +211,17 @@ pub async fn check_store_expiry(store: &dyn SessionStore) {
         store.replace(&replace, 1, b"late".to_vec()).await.unwrap(),
         ReplaceOutcome::NotFound
     );
-    assert!(!store.extend(&extend, LONG).await.unwrap());
     // The expired session does not block a create under its key.
     store
         .create(&create, new_session("again", LONG))
         .await
         .unwrap();
     assert_eq!(store.load(&create).await.unwrap(), Some(stored("again", 1)));
-    // Replace and extend did not bring their sessions back.
+    // The replace did not bring its session back.
     assert_eq!(store.load(&replace).await.unwrap(), None);
-    assert_eq!(store.load(&extend).await.unwrap(), None);
-
-    // Extending keeps a session alive past its first expiry.
-    let (y, z) = (names.key("y"), names.key("z"));
-    store.create(&y, new_session("y", short)).await.unwrap();
-    assert!(store.extend(&y, LONG).await.unwrap());
-    wait_past(short).await;
-    assert_eq!(store.load(&y).await.unwrap(), Some(stored("y", 1)));
 
     // A replace does not move the expiry.
+    let z = names.key("z");
     store.create(&z, new_session("z", short)).await.unwrap();
     assert_eq!(
         store.replace(&z, 1, b"z2".to_vec()).await.unwrap(),
@@ -344,14 +329,14 @@ pub async fn check_store_index(store: &dyn SessionStore) {
 }
 
 /// The rules about time for the index values: an expired session is neither counted nor brought
-/// back by its index, and `extend` keeps a session findable.
+/// back by its index, and a longer lived session with the same value stays findable.
 ///
 /// # Panics
 /// If the store breaks a rule.
 pub async fn check_store_index_expiry(store: &dyn SessionStore) {
     let names = Names::new("index-expiry");
     let short = Duration::from_secs(1);
-    let (x, kept) = (names.key("x"), names.key("kept"));
+    let (x, kept, brief) = (names.key("x"), names.key("kept"), names.key("brief"));
     let (u, s, uk, sk) = (
         names.key("u"),
         names.key("s"),
@@ -366,15 +351,12 @@ pub async fn check_store_index_expiry(store: &dyn SessionStore) {
         )
         .await
         .unwrap();
-    store
-        .create(
-            &kept,
-            new_session("kept", short).with_index(Some(uk.clone()), Some(sk.clone())),
-        )
-        .await
-        .unwrap();
-    // Extending the session must keep its index alive as long as the session.
-    assert!(store.extend(&kept, LONG).await.unwrap());
+    // Two sessions with the same values. The shorter one, created last, must not shorten how
+    // long the longer one is found.
+    for (key, data, ttl) in [(&kept, "kept", LONG), (&brief, "brief", short)] {
+        let session = new_session(data, ttl).with_index(Some(uk.clone()), Some(sk.clone()));
+        store.create(key, session).await.unwrap();
+    }
     wait_past(short).await;
 
     assert_eq!(store.delete_by_subject(&u).await.unwrap(), 0);
