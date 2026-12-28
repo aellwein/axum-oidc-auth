@@ -89,18 +89,16 @@ pub enum ReplaceOutcome { Replaced { version: u64 }, VersionConflict, NotFound }
 
 pub trait SessionStore: Send + Sync + 'static {
     /// Stores a new session. Fails if the key exists.
-    fn create(&self, key: &str, session: NewSession) -> StoreFuture<'_, ()>;
-    fn load(&self, key: &str) -> StoreFuture<'_, Option<StoredSession>>;
+    fn create<'a>(&'a self, key: &'a str, session: NewSession) -> StoreFuture<'a, ()>;
+    fn load<'a>(&'a self, key: &'a str) -> StoreFuture<'a, Option<StoredSession>>;
     /// Replaces the data if the stored version is `expected_version`. Keeps the expiry.
     /// Never creates a session that is gone.
-    fn replace(&self, key: &str, expected_version: u64, data: Vec<u8>)
-        -> StoreFuture<'_, ReplaceOutcome>;
-    fn delete(&self, key: &str) -> StoreFuture<'_, ()>;
-    /// Sets the expiry to `ttl` from now. Returns false if the session is gone or expired.
-    fn extend(&self, key: &str, ttl: Duration) -> StoreFuture<'_, bool>;
+    fn replace<'a>(&'a self, key: &'a str, expected_version: u64, data: Vec<u8>)
+        -> StoreFuture<'a, ReplaceOutcome>;
+    fn delete<'a>(&'a self, key: &'a str) -> StoreFuture<'a, ()>;
     /// Back-channel logout: deletes the live sessions created with this index value.
-    fn delete_by_subject(&self, subject_key: &str) -> StoreFuture<'_, usize>;
-    fn delete_by_sid(&self, sid_key: &str) -> StoreFuture<'_, usize>;
+    fn delete_by_subject<'a>(&'a self, subject_key: &'a str) -> StoreFuture<'a, usize>;
+    fn delete_by_sid<'a>(&'a self, sid_key: &'a str) -> StoreFuture<'a, usize>;
 }
 
 #[non_exhaustive]
@@ -171,7 +169,7 @@ For a request that is not a login route:
 4. Note the use: if more than a quarter of the idle timeout has passed since `last_seen`, `replace`
    the record with the new `last_seen`. This limits the writes to a few per idle period. The store
    lifetime stays the absolute lifetime and the layer checks the idle timeout itself, so there is
-   one expiry to keep right. `extend` is not used by the layer.
+   one expiry to keep right.
 5. Put the session in the request extensions, as today.
 
 ## Refresh
@@ -315,7 +313,7 @@ a response without ID token, `invalid_grant`, `server_error`, and a delay.
   within the throttle window.
 - An ID token whose `at_hash` does not match the access token is refused at login and at refresh,
   and a matching one is accepted, for SHA-256, SHA-384 and SHA-512 algorithms.
-- The absolute limit, the idle timeout, and the throttled `extend`.
+- The absolute limit, the idle timeout, and the throttled `last_seen` write.
 - Store conformance: one test function over `dyn SessionStore` that every store must pass, so a
   Redis store later runs the same checks.
 
@@ -414,9 +412,9 @@ impl NewSession {
 
 trait SessionStore {
     /// Deletes every live session that was created with this subject index. Returns how many.
-    fn delete_by_subject(&self, subject_key: &str) -> StoreFuture<'_, usize>;
+    fn delete_by_subject<'a>(&'a self, subject_key: &'a str) -> StoreFuture<'a, usize>;
     /// Deletes every live session that was created with this `sid` index. Returns how many.
-    fn delete_by_sid(&self, sid_key: &str) -> StoreFuture<'_, usize>;
+    fn delete_by_sid<'a>(&'a self, sid_key: &'a str) -> StoreFuture<'a, usize>;
 }
 ```
 
@@ -496,9 +494,6 @@ index values. That is why the scripts do not work in a cluster.
   is. A replace never creates a session that is gone.
 - **`delete`**: removes the key from the sets of its index values, and deletes the hash. A key
   that is not there is no error.
-- **`extend`**: if the key exists, sets its expiry, raises the expiry of its index sets with it, and
-  answers `true`. Otherwise `false`. The sets must not expire before their sessions, or a
-  back-channel logout would miss a live session.
 - **`delete_by_subject`, `delete_by_sid`**: reads the set, deletes each session in it that still
   exists and still has this index value, takes it out of its other set, deletes the set, and
   answers how many sessions it deleted. A member whose session has expired is skipped and not
@@ -566,7 +561,7 @@ for production use.
 - Two stores with the same server and the same prefix share the sessions, and with different
   prefixes they do not.
 - A session that expires in the server is gone for `load`, `replace` and `delete_by_*`, and its index
-  entries do not count. `extend` keeps the index sets alive as long as the session.
+  entries do not count. The index sets live as long as the longest of their sessions.
 - A store with a closed connection answers with a backend error and does not panic.
 - The tests read `REDIS_URL`, the address of a Valkey (the name is the one of the client). Without
   it they are skipped with a message, unless `REQUIRE_REDIS=1` is set, which CI sets, so a missing

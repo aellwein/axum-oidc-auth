@@ -1,3 +1,46 @@
+# Migrating from 2.x to 3.0
+
+The builder, the layers and the sessions stay as they are. Users stay logged in. Only code that
+implements a session store, or that looks into an `OidcError`, has to change. The crates of the
+workspace are released together, so move all of them to 3.0.
+
+## Session stores
+
+`SessionStore::extend` is gone. Remove it from your store.
+
+The futures now borrow their keys, so a store does not have to copy them:
+
+```rust,ignore
+// 2.x
+fn load(&self, key: &str) -> StoreFuture<'_, Option<StoredSession>> {
+    let key = key.to_owned();
+    Box::pin(async move { self.fetch(&key).await })
+}
+
+// 3.0
+fn load<'a>(&'a self, key: &'a str) -> StoreFuture<'a, Option<StoredSession>> {
+    Box::pin(async move { self.fetch(key).await })
+}
+```
+
+A store with the old signatures still compiles once `extend` is removed. A store that wraps another
+one and passes the key on needs the new signatures.
+
+## Errors
+
+The variants of `OidcError` that held a `String` hold an `ErrorDetail`. Matching with a wildcard,
+such as `OidcError::JwksError(_)`, does not change. Code that built a variant from a `String`
+uses `.into()`.
+
+`Display` shows what failed, and no longer the cause. Walk the sources to see all of it:
+
+```rust,ignore
+let causes = std::iter::successors(std::error::Error::source(&error), |cause| cause.source());
+for cause in causes {
+    eprintln!("caused by: {cause}");
+}
+```
+
 # Migrating from 1.x to 2.0
 
 2.0 replaces the 1.x constructors with one builder, and removes them: `OidcAuthenticationLayer`,

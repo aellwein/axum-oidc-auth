@@ -4,7 +4,7 @@ The bearer layer validates tokens. For a web application whose users log in with
 enable the `login` feature and configure a login on the host, see [The builder](builder.md):
 
 ```toml
-axum-oidc-auth = { version = "2", features = ["login"] }
+axum-oidc-auth = { version = "3", features = ["login"] }
 ```
 
 The login layer serves the login itself: `/auth` sends the browser to the provider, the path
@@ -114,7 +114,7 @@ With the `sessions` feature (which implies `login`), the session can live in a s
 server instead of in the cookie:
 
 ```toml
-axum-oidc-auth = { version = "2", features = ["sessions"] }
+axum-oidc-auth = { version = "3", features = ["sessions"] }
 ```
 
 ```rust,ignore
@@ -161,8 +161,8 @@ nothing changes: the stateless cookie is used, and `session(|s| s.max_age(..))` 
 `axum-oidc-auth-redis`, which keeps the sessions in Redis or Valkey:
 
 ```toml
-axum-oidc-auth = { version = "2", features = ["sessions"] }
-axum-oidc-auth-redis = "2"
+axum-oidc-auth = { version = "3", features = ["sessions"] }
+axum-oidc-auth-redis = "3"
 ```
 
 ```rust,ignore
@@ -184,8 +184,8 @@ The crate `axum-oidc-auth-postgres` keeps the sessions in a table of a PostgreSQ
 an application that has a database already:
 
 ```toml
-axum-oidc-auth = { version = "2", features = ["sessions"] }
-axum-oidc-auth-postgres = "2"
+axum-oidc-auth = { version = "3", features = ["sessions"] }
+axum-oidc-auth-postgres = "3"
 ```
 
 ```rust,ignore
