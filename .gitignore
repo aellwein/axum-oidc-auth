@@ -27,3 +27,6 @@ target
 
 # Cargo lockfile (library crate)
 /Cargo.lock
+
+# macOS Finder metadata
+.DS_Store
