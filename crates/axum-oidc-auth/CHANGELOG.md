@@ -2,9 +2,9 @@
 
 All notable changes to axum-oidc-auth are listed here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/). While the version is below 1.0, a minor release can contain breaking changes. They are marked and explained.
 
-## Unreleased
+## 3.0.0 - 2026-12-28
 
-See [Migrating from 2.x](../../docs/migration.md#migrating-from-2x-to-30).
+See [Migrating from 2.x](https://github.com/aellwein/axum-oidc-auth/blob/main/docs/migration.md#migrating-from-2x-to-30).
 
 ### Removed
 
