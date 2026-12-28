@@ -1083,3 +1083,50 @@ async fn a_userinfo_answer_for_another_subject_ends_the_session_at_a_refresh() {
     assert!(is_redirect_to_login(&response));
     assert!(store.load(&key_of(&cookie)).await.unwrap().is_none());
 }
+
+// ---- dropped requests and the tower contract -----------------------------------------------
+
+#[tokio::test]
+async fn a_refresh_is_finished_when_its_request_is_dropped() {
+    let idp = idp_with_refresh(20);
+    let store = Arc::new(InMemorySessionStore::new());
+    let mut svc = service(store_config(&idp, &store));
+    let cookie = session_cookie(&mut svc, &idp).await;
+    {
+        let mut state = idp.state.lock().unwrap();
+        state.refresh_rotate = true;
+        state.refresh_delay_ms = 300;
+    }
+
+    // The client gives up while the provider answers.
+    let cookies = [cookie.as_str()];
+    let request = get(&mut svc, "/me", &cookies);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), request)
+            .await
+            .is_err()
+    );
+    tokio::time::sleep(Duration::from_millis(600)).await;
+
+    let response = get(&mut svc, "/token", &[&cookie]).await;
+    assert_eq!(text(response).await, "token:access-refreshed-1");
+    assert_eq!(idp.state.lock().unwrap().refreshes, 1);
+}
+
+#[tokio::test]
+async fn the_inner_service_that_was_made_ready_is_the_one_that_is_called() {
+    let idp = Idp::start();
+    // Panics if it is called without `poll_ready`.
+    let mut svc = config_for(&idp)
+        .layer::<User>()
+        .layer(tower::limit::ConcurrencyLimit::new(App, 1));
+
+    for _ in 0..2 {
+        std::future::poll_fn(|cx| Service::<Request>::poll_ready(&mut svc, cx))
+            .await
+            .unwrap();
+        let request = Request::builder().uri("/me").body(Body::empty()).unwrap();
+        let response = svc.call(request).await.unwrap();
+        assert!(is_redirect_to_login(&response));
+    }
+}

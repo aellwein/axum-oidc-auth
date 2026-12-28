@@ -151,18 +151,6 @@ impl<V> Dispatcher<V> {
             None => Dispatch::Refused,
         }
     }
-
-    /// The same hosts with something else made from each configuration.
-    #[cfg(feature = "login")]
-    pub(crate) fn map<W>(&self, mut f: impl FnMut(&V) -> W) -> Dispatcher<W> {
-        Dispatcher {
-            items: self.items.iter().map(&mut f).collect(),
-            by_host: self.by_host.clone(),
-            single: self.single,
-            source: self.source,
-            unknown: self.unknown.clone(),
-        }
-    }
 }
 
 /// The host that a request is for, in the form that the configurations are known by. `None` if

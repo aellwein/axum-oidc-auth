@@ -22,10 +22,10 @@ default = []
 # Browser login flow (authorization code with PKCE, session cookie, logout).
 login = ["dep:aws-lc-rs", "reqwest/form"]
 # Server-side sessions: a store for the sessions, kept tokens and their refresh. Implies `login`.
-sessions = ["login", "dep:http-body-util", "dep:tokio", "dep:tracing"]
+sessions = ["login", "dep:http-body-util", "tokio/rt", "tokio/time"]
 # The checks that every session store has to pass, as a public module for the tests of stores.
 # They are not for production. They need to spawn tasks.
-store-conformance = ["sessions", "tokio/rt"]
+store-conformance = ["sessions"]
 
 [dependencies]
 aws-lc-rs = { workspace = true, optional = true }
@@ -40,16 +40,17 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
-# The lock that makes the requests of one process wait for one refresh, and the time limit of
-# the revocation at logout.
-tokio = { workspace = true, optional = true, features = ["sync", "time"] }
+# The locks that make the requests of one process wait for one fetch of the signing keys or one
+# refresh. With sessions also the refresh task and the time limit of the revocation at logout.
+tokio = { workspace = true, features = ["sync"] }
 tower.workspace = true
-tracing = { workspace = true, optional = true }
+tracing.workspace = true
 
 [dev-dependencies]
 aws-lc-rs.workspace = true
 http-body-util.workspace = true
-tokio = { workspace = true, features = ["rt", "macros", "sync", "time"] }
+tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "sync", "time"] }
+tower = { workspace = true, features = ["limit"] }
 
 [[test]]
 name = "login_flow"

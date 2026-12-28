@@ -74,6 +74,7 @@ pub mod error;
 mod fetch;
 mod jwks;
 mod layer;
+mod locks;
 #[cfg(feature = "login")]
 pub mod login;
 mod token;

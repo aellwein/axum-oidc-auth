@@ -5,7 +5,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use axum_core::extract::Request;
 use base64::Engine;
 
-use crate::{config::DEFAULT_TOKEN_TTL, error::OidcError};
+use crate::error::OidcError;
 
 /// Extracts Bearer token from the Authorization header.
 ///
@@ -35,37 +35,29 @@ pub(crate) fn extract_bearer_token(req: &Request) -> Result<String, OidcError> {
 ///
 /// The payload is decoded **without verifying the signature**, so the result is only good for
 /// sizing a cache entry, never for deciding whether a token is valid. A token whose lifetime
-/// cannot be read gets [`DEFAULT_TOKEN_TTL`], and a token that already expired gets zero. The
-/// layer additionally caps the result with `get_token_cache_max_ttl`.
+/// cannot be read, or that already expired, gets zero, so it is not cached. The layer
+/// additionally caps the result with `get_token_cache_max_ttl`.
 pub(crate) fn extract_token_ttl(token: &str) -> Duration {
-    // Decode without verification to extract the exp claim
+    remaining_lifetime(token).unwrap_or(Duration::ZERO)
+}
+
+fn remaining_lifetime(token: &str) -> Option<Duration> {
     let parts: Vec<&str> = token.split('.').collect();
     let [_, payload, _] = parts.as_slice() else {
-        return DEFAULT_TOKEN_TTL;
+        return None;
     };
-
-    // Decode the payload (second part)
-    let Ok(payload) = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(payload) else {
-        return DEFAULT_TOKEN_TTL;
-    };
-
-    let Ok(claims) = serde_json::from_slice::<serde_json::Value>(&payload) else {
-        return DEFAULT_TOKEN_TTL;
-    };
-
-    // Extract exp claim (expiration timestamp)
-    claims
-        .get("exp")
-        .and_then(serde_json::Value::as_u64)
-        .map_or(DEFAULT_TOKEN_TTL, |exp| {
-            let now = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_secs();
-
-            // A token that already expired gets zero.
-            Duration::from_secs(exp.saturating_sub(now))
-        })
+    let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(payload)
+        .ok()?;
+    let claims: serde_json::Value = serde_json::from_slice(&payload).ok()?;
+    // A NumericDate (RFC 7519, section 2) need not be a whole number.
+    let exp = claims.get("exp")?.as_f64()?;
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()?
+        .as_secs_f64();
+    // Fails for a time in the past.
+    Duration::try_from_secs_f64(exp - now).ok()
 }
 
 #[cfg(test)]
@@ -107,8 +99,9 @@ mod tests {
     #[test]
     fn test_extract_token_ttl_invalid_format() {
         let result = extract_token_ttl("invalid-token");
-        assert_eq!(result, DEFAULT_TOKEN_TTL);
+        assert_eq!(result, Duration::ZERO);
     }
+
     fn request_with_authorization(value: &str) -> Request {
         let mut req = Request::builder().body(Body::empty()).unwrap();
         req.headers_mut()

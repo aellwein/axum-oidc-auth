@@ -6,7 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::{Cache, CacheFuture};
+use super::{Cache, CacheFuture, TOKEN_KEY_PREFIX};
 
 /// Default time between two sweeps for expired entries.
 const CLEANUP_INTERVAL: Duration = Duration::from_secs(60);
@@ -21,8 +21,8 @@ const MAX_ENTRIES: usize = 10_000;
 /// and they are swept out by writes: at most once per cleanup interval, and whenever the
 /// cache is full.
 ///
-/// The cache holds at most a fixed number of entries. When it is full of live entries, new
-/// entries are dropped, which only costs a cache miss. It is suitable for single-instance
+/// The cache holds at most a fixed number of validated tokens, and as many other entries. When
+/// one of the two is full of live entries, new entries of that kind are dropped, which only costs a cache miss. It is suitable for single-instance
 /// deployments where cache persistence across restarts is not required.
 #[derive(Debug)]
 pub struct InMemoryCache {
@@ -33,7 +33,12 @@ pub struct InMemoryCache {
 
 #[derive(Debug)]
 struct Storage {
+    /// What the layers need to check tokens at all: configuration, signing keys and the state of
+    /// their fetches.
     entries: HashMap<String, CacheEntry>,
+    /// Validated tokens. There can be many, so they have their own room and cannot push out the
+    /// other entries.
+    tokens: HashMap<String, CacheEntry>,
     last_cleanup: Instant,
 }
 
@@ -42,6 +47,24 @@ struct Storage {
 struct CacheEntry {
     data: String,
     expires_at: Instant,
+}
+
+impl Storage {
+    fn map(&self, key: &str) -> &HashMap<String, CacheEntry> {
+        if key.starts_with(TOKEN_KEY_PREFIX) {
+            &self.tokens
+        } else {
+            &self.entries
+        }
+    }
+
+    fn map_mut(&mut self, key: &str) -> &mut HashMap<String, CacheEntry> {
+        if key.starts_with(TOKEN_KEY_PREFIX) {
+            &mut self.tokens
+        } else {
+            &mut self.entries
+        }
+    }
 }
 
 impl Default for InMemoryCache {
@@ -81,6 +104,7 @@ impl InMemoryCache {
         Self {
             storage: RwLock::new(Storage {
                 entries: HashMap::new(),
+                tokens: HashMap::new(),
                 last_cleanup: Instant::now(),
             }),
             cleanup_interval,
@@ -93,7 +117,7 @@ impl InMemoryCache {
     fn lookup(&self, key: &str) -> Option<String> {
         let storage = self.storage.read().ok()?;
         storage
-            .entries
+            .map(key)
             .get(key)
             .filter(|entry| entry.expires_at > Instant::now())
             .map(|entry| entry.data.clone())
@@ -109,25 +133,28 @@ impl InMemoryCache {
 
         if only_if_absent
             && storage
-                .entries
+                .map(key)
                 .get(key)
                 .is_some_and(|entry| entry.expires_at > now)
         {
             return false;
         }
 
-        let full = storage.entries.len() >= self.max_entries;
+        let full = storage.map(key).len() >= self.max_entries;
         if full || now.duration_since(storage.last_cleanup) >= self.cleanup_interval {
             storage.entries.retain(|_, entry| entry.expires_at > now);
+            storage.tokens.retain(|_, entry| entry.expires_at > now);
             storage.last_cleanup = now;
         }
 
         // A full cache keeps its live entries. Replacing an existing key does not grow it.
-        if storage.entries.len() >= self.max_entries && !storage.entries.contains_key(key) {
+        let max_entries = self.max_entries;
+        let map = storage.map_mut(key);
+        if map.len() >= max_entries && !map.contains_key(key) {
             return true;
         }
 
-        storage.entries.insert(
+        map.insert(
             key.to_string(),
             CacheEntry {
                 data: value,

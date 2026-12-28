@@ -94,7 +94,7 @@ pub use config::ClientAuth;
 pub(crate) use config::LoginConfig;
 pub(crate) use config::is_reserved_authorization_param;
 pub(crate) use crypto::SealingKey;
-pub(crate) use layer::{OidcLoginLayer, OidcLoginService};
+pub(crate) use layer::OidcLoginLayer;
 #[cfg(feature = "sessions")]
 pub use session::{AccessTokenError, RefreshFailure};
 pub use session::{LoginRejection, OptionalSession, Session};

@@ -887,3 +887,25 @@ fn header_values_stay_valid() {
     // Guards the helper above: a redirect target is a valid header value.
     assert!(HeaderValue::from_str("/auth?return_to=%2Fdocs").is_ok());
 }
+
+#[tokio::test]
+async fn the_page_does_not_name_the_address_of_a_provider_that_cannot_be_reached() {
+    // A port that was free a moment ago, so nothing answers.
+    let address = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .to_string();
+    let provider = format!("http://{address}");
+    let mut svc = Setup::new(&provider, "http://127.0.0.1:3000/auth/callback", SECRET)
+        .layer::<User>()
+        .layer(App);
+
+    let request = Request::builder().uri("/auth").body(Body::empty()).unwrap();
+    let response = svc.call(request).await.unwrap();
+
+    assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let body = String::from_utf8(body.to_vec()).unwrap();
+    assert!(!body.contains(&address), "{body}");
+}
