@@ -2,7 +2,7 @@
 
 All notable changes to axum-oidc-auth-postgres are listed here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/). The crate is released together with axum-oidc-auth, under the same version.
 
-## Unreleased
+## 3.0.0 - 2026-12-28
 
 ### Removed
 
