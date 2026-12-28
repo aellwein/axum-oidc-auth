@@ -270,7 +270,7 @@ pub(super) async fn into_session<T: DeserializeOwned>(
     touch: bool,
     refresh_failure: Option<RefreshFailure>,
 ) -> Option<Session<T>> {
-    let claims: T = serde_json::from_value(record.claims.clone()).ok()?;
+    let claims = T::deserialize(&record.claims).ok()?;
 
     let now = unix_now();
     if touch && now.saturating_sub(record.last_seen) >= config.session_idle_timeout.as_secs() / 4 {

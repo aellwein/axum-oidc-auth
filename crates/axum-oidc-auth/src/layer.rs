@@ -1,6 +1,6 @@
 //! The path of a request through the bearer layer.
 
-use std::sync::Arc;
+use std::{borrow::Cow, sync::Arc};
 
 use axum_core::{
     extract::Request,
@@ -43,11 +43,11 @@ where
 
     // Determine the OIDC configuration URL
     let config_url = match config.get_openid_configuration_url() {
-        Some(url) => url,
-        None => format!(
+        Some(url) => Cow::Borrowed(url),
+        None => Cow::Owned(format!(
             "{}/.well-known/openid-configuration",
             config.get_provider_url()
-        ),
+        )),
     };
 
     // Get OIDC configuration from cache or fetch from provider
@@ -66,8 +66,8 @@ where
         &cache,
         &token,
         &config_doc.jwks_uri,
-        Some(&expected_issuer),
-        expected_audience.as_deref(),
+        Some(expected_issuer),
+        expected_audience,
         &config,
     )
     .await

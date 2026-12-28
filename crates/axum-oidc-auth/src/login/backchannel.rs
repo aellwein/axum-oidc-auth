@@ -175,7 +175,7 @@ async fn process(shared: &Shared, store: &dyn SessionStore, req: Request) -> Res
         &shared.cache,
         &token,
         &doc.jwks_uri,
-        Some(&issuer),
+        Some(issuer),
         Some(&audience),
         config,
     )

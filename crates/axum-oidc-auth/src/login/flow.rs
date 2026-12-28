@@ -612,7 +612,7 @@ where
         &shared.cache,
         &id_token,
         &doc.jwks_uri,
-        Some(&issuer),
+        Some(issuer),
         Some(&audience),
         config,
     )

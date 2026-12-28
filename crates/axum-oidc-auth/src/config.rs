@@ -18,11 +18,11 @@ pub trait AuthenticationConfigProvider {
     /// Returns the URL of the `OIDC` provider.
     ///
     /// This URL should be the base URL of the `OIDC` provider, such as `https://example.com`.
-    fn get_provider_url(&self) -> String;
+    fn get_provider_url(&self) -> &str;
 
     /// Returns the URL for the `OpenID` Connect configuration.
     /// If `None`, the default URL will be constructed as `<provider_url>/.well-known/openid-configuration`.
-    fn get_openid_configuration_url(&self) -> Option<String>;
+    fn get_openid_configuration_url(&self) -> Option<&str>;
 
     /// Returns the TTL (time-to-live) for `JWKS` keys in the cache.
     /// Defaults to 1 hour if not implemented.
@@ -59,7 +59,7 @@ pub trait AuthenticationConfigProvider {
     /// Returns the expected issuer for tokens.
     ///
     /// If `None`, the issuer from the OIDC configuration document is used.
-    fn get_expected_issuer(&self) -> Option<String> {
+    fn get_expected_issuer(&self) -> Option<&str> {
         None
     }
 
@@ -70,7 +70,7 @@ pub trait AuthenticationConfigProvider {
     /// being accepted here. The audience is required: if this returns `None` or an empty
     /// list, the layer rejects every request with a configuration error, unless
     /// [`allow_any_audience`](Self::allow_any_audience) opts out.
-    fn get_expected_audience(&self) -> Option<Vec<String>> {
+    fn get_expected_audience(&self) -> Option<&[String]> {
         None
     }
 
@@ -98,18 +98,18 @@ pub trait AuthenticationConfigProvider {
 pub(crate) struct DefaultSettings;
 
 impl AuthenticationConfigProvider for DefaultSettings {
-    fn get_provider_url(&self) -> String {
-        String::new()
+    fn get_provider_url(&self) -> &str {
+        ""
     }
 
-    fn get_openid_configuration_url(&self) -> Option<String> {
+    fn get_openid_configuration_url(&self) -> Option<&str> {
         None
     }
 }
 
 pub(crate) fn resolve_expected_audience(
     config: &impl AuthenticationConfigProvider,
-) -> Result<Option<Vec<String>>, OidcError> {
+) -> Result<Option<&[String]>, OidcError> {
     match config.get_expected_audience().filter(|a| !a.is_empty()) {
         Some(audience) => Ok(Some(audience)),
         None if config.allow_any_audience() => Ok(None),
@@ -159,16 +159,16 @@ mod tests {
     }
 
     impl AuthenticationConfigProvider for Config {
-        fn get_provider_url(&self) -> String {
-            "https://issuer.example".to_string()
+        fn get_provider_url(&self) -> &str {
+            "https://issuer.example"
         }
 
-        fn get_openid_configuration_url(&self) -> Option<String> {
+        fn get_openid_configuration_url(&self) -> Option<&str> {
             None
         }
 
-        fn get_expected_audience(&self) -> Option<Vec<String>> {
-            self.audience.clone()
+        fn get_expected_audience(&self) -> Option<&[String]> {
+            self.audience.as_deref()
         }
 
         fn allow_any_audience(&self) -> bool {
@@ -188,7 +188,7 @@ mod tests {
         };
         assert_eq!(
             resolve_expected_audience(&config).unwrap(),
-            audience(&["api"])
+            audience(&["api"]).as_deref()
         );
     }
 
@@ -200,7 +200,7 @@ mod tests {
         };
         assert_eq!(
             resolve_expected_audience(&config).unwrap(),
-            audience(&["api"])
+            audience(&["api"]).as_deref()
         );
     }
 

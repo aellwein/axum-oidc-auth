@@ -36,15 +36,15 @@ fn issuer_matches_provider(issuer: &str, provider_url: &str) -> bool {
 /// # Errors
 /// Returns [`OidcError::ConfigurationError`] if the discovery document names another issuer
 /// than the provider URL and no expected issuer is configured.
-pub(crate) fn resolve_expected_issuer(
-    config: &impl AuthenticationConfigProvider,
-    config_doc: &OidcConfiguration,
-) -> Result<String, OidcError> {
+pub(crate) fn resolve_expected_issuer<'a>(
+    config: &'a impl AuthenticationConfigProvider,
+    config_doc: &'a OidcConfiguration,
+) -> Result<&'a str, OidcError> {
     if let Some(issuer) = config.get_expected_issuer() {
         return Ok(issuer);
     }
-    if issuer_matches_provider(&config_doc.issuer, &config.get_provider_url()) {
-        Ok(config_doc.issuer.clone())
+    if issuer_matches_provider(&config_doc.issuer, config.get_provider_url()) {
+        Ok(&config_doc.issuer)
     } else {
         Err(OidcError::ConfigurationError(
             "issuer in the discovery document does not match the provider URL".to_string(),
@@ -288,11 +288,11 @@ mod tests {
     struct TestConfig;
 
     impl AuthenticationConfigProvider for TestConfig {
-        fn get_provider_url(&self) -> String {
-            "https://example.com".to_string()
+        fn get_provider_url(&self) -> &str {
+            "https://example.com"
         }
 
-        fn get_openid_configuration_url(&self) -> Option<String> {
+        fn get_openid_configuration_url(&self) -> Option<&str> {
             None
         }
 
@@ -317,16 +317,16 @@ mod tests {
     struct PinnedIssuerConfig;
 
     impl AuthenticationConfigProvider for PinnedIssuerConfig {
-        fn get_provider_url(&self) -> String {
-            "https://example.com".to_string()
+        fn get_provider_url(&self) -> &str {
+            "https://example.com"
         }
 
-        fn get_openid_configuration_url(&self) -> Option<String> {
+        fn get_openid_configuration_url(&self) -> Option<&str> {
             None
         }
 
-        fn get_expected_issuer(&self) -> Option<String> {
-            Some("https://login.example.org/tenant".to_string())
+        fn get_expected_issuer(&self) -> Option<&str> {
+            Some("https://login.example.org/tenant")
         }
     }
 
@@ -344,7 +344,9 @@ mod tests {
 
     #[test]
     fn issuer_of_the_discovery_document_must_match_the_provider_url() {
-        let ok = |issuer: &str| resolve_expected_issuer(&TestConfig, &doc_with_issuer(issuer));
+        let ok = |issuer: &str| {
+            resolve_expected_issuer(&TestConfig, &doc_with_issuer(issuer)).map(str::to_string)
+        };
         assert_eq!(ok("https://example.com").unwrap(), "https://example.com");
         assert_eq!(ok("https://example.com/").unwrap(), "https://example.com/");
 
@@ -387,11 +389,11 @@ mod tests {
     struct NoTokenCacheConfig;
 
     impl AuthenticationConfigProvider for NoTokenCacheConfig {
-        fn get_provider_url(&self) -> String {
-            "https://example.com".to_string()
+        fn get_provider_url(&self) -> &str {
+            "https://example.com"
         }
 
-        fn get_openid_configuration_url(&self) -> Option<String> {
+        fn get_openid_configuration_url(&self) -> Option<&str> {
             None
         }
 
