@@ -6,8 +6,11 @@ use axum_core::{extract::Request, response::Response};
 use serde::{Serialize, de::DeserializeOwned};
 use tower::{BoxError, Layer, Service};
 
-use super::dispatch::{Dispatch, Dispatcher, unknown_host_response};
-use crate::login::{OidcLoginLayer, OidcLoginService};
+use super::{
+    dispatch::{Dispatch, Dispatcher, unknown_host_response},
+    layer::take_ready,
+};
+use crate::login::OidcLoginLayer;
 
 /// A layer that logs users in, with claims of type `T`. Make it with
 /// [`OidcAuth::login_layer`](super::OidcAuth::login_layer).
@@ -46,10 +49,9 @@ impl<S: Clone, T> Layer<S> for LoginLayer<T> {
     type Service = LoginService<S, T>;
 
     fn layer(&self, inner: S) -> Self::Service {
-        let services = self.hosts.map(|layer| layer.layer(inner.clone()));
         LoginService {
             inner,
-            hosts: Arc::new(services),
+            hosts: Arc::clone(&self.hosts),
         }
     }
 }
@@ -61,7 +63,7 @@ impl<S: Clone, T> Layer<S> for LoginLayer<T> {
 /// host that nobody declared gets the answer that [`UnknownHosts`](super::UnknownHosts) says.
 pub struct LoginService<S, T> {
     inner: S,
-    hosts: Arc<Dispatcher<OidcLoginService<S, T>>>,
+    hosts: Arc<Dispatcher<OidcLoginLayer<T>>>,
 }
 
 impl<S: Clone, T> Clone for LoginService<S, T> {
@@ -93,14 +95,11 @@ where
 
     fn call(&mut self, req: Request) -> Self::Future {
         match self.hosts.dispatch(&req) {
-            Dispatch::Host(service) => {
-                // The service of the host is shared, so a clone of it serves this request.
-                let mut service = service.clone();
-                Box::pin(async move { service.call(req).await })
-            }
+            // The service of the host is made around the inner service that is ready.
+            Dispatch::Host(layer) => layer.layer(take_ready(&mut self.inner)).call(req),
             // A health probe for an unknown host: no session, and only the paths that were listed.
             Dispatch::Open => {
-                let mut inner = self.inner.clone();
+                let mut inner = take_ready(&mut self.inner);
                 Box::pin(async move { inner.call(req).await })
             }
             Dispatch::Refused => Box::pin(async { Ok(unknown_host_response()) }),

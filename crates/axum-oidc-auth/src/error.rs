@@ -78,6 +78,11 @@ impl IntoResponse for OidcError {
             ),
         };
 
+        // The response only says that the service failed, so the reason goes to the log.
+        if status.is_server_error() {
+            tracing::error!(error = %self, "a request could not be authenticated");
+        }
+
         let mut builder = Response::builder().status(status);
         if let Some(challenge) = self.challenge() {
             builder = builder.header(http::header::WWW_AUTHENTICATE, challenge);

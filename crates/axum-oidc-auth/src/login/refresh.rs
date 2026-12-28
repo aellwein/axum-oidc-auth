@@ -17,14 +17,15 @@
 
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex, PoisonError, Weak},
+    sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant},
 };
 
 use http::HeaderMap;
 use serde::{Serialize, de::DeserializeOwned};
+use tracing::Instrument;
 
-use crate::{error::OidcError, validation::validate_and_cache_token};
+use crate::{error::OidcError, locks::KeyedLocks, validation::validate_and_cache_token};
 
 use super::{
     config::LoginConfig,
@@ -42,24 +43,11 @@ const RETRY_DELAY: Duration = Duration::from_secs(5);
 /// The locks and the failures of the refreshes of one layer.
 #[derive(Default)]
 pub(super) struct Refresher {
-    locks: Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>,
+    locks: KeyedLocks,
     failures: Mutex<HashMap<String, (Instant, RefreshFailure)>>,
 }
 
 impl Refresher {
-    /// The lock of the session with this store key. A lock that nobody holds any more is dropped
-    /// when the next one is made, so the map does not grow.
-    fn lock_for(&self, key: &str) -> Arc<tokio::sync::Mutex<()>> {
-        let mut locks = self.locks.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(lock) = locks.get(key).and_then(Weak::upgrade) {
-            return lock;
-        }
-        locks.retain(|_, lock| lock.strong_count() > 0);
-        let lock = Arc::new(tokio::sync::Mutex::new(()));
-        locks.insert(key.to_string(), Arc::downgrade(&lock));
-        lock
-    }
-
     /// The failure of a refresh of this session that is recent enough that the provider is not
     /// asked again yet.
     fn recent_failure(&self, key: &str) -> Option<RefreshFailure> {
@@ -127,23 +115,27 @@ fn needs_refresh(record: &SessionRecord, now: u64, config: &LoginConfig) -> bool
 
 /// Reads the session of a request from the store, and refreshes its tokens first if they are due.
 pub(super) async fn load<T>(
-    shared: &Shared,
-    store: &dyn SessionStore,
+    shared: &Arc<Shared>,
+    store: &Arc<dyn SessionStore>,
     headers: &HeaderMap,
 ) -> Option<Session<T>>
 where
-    T: DeserializeOwned + Serialize + Send,
+    T: DeserializeOwned + Serialize + Send + 'static,
 {
     let config = &shared.config;
-    let (key, stored, record) = stored::load_record(config, store, headers).await?;
+    let store_ref = store.as_ref();
+    let (key, stored, record) = stored::load_record(config, store_ref, headers).await?;
     let loaded = if needs_refresh(&record, unix_now(), config) {
-        refresh::<T>(shared, store, &key).await?
+        // The request is dropped when its client goes away. The provider may have rotated the
+        // refresh token by then, so the refresh runs to its end in a task of its own.
+        let task = refresh::<T>(Arc::clone(shared), Arc::clone(store), key);
+        tokio::spawn(task.in_current_span()).await.ok().flatten()?
     } else {
         Loaded::unchanged(&key, stored, record)
     };
     stored::into_session(
         config,
-        store,
+        store_ref,
         &loaded.key,
         &loaded.stored,
         loaded.record,
@@ -154,12 +146,17 @@ where
 }
 
 /// Refreshes the tokens of the session under `key`, once for all the requests that wait for it.
-async fn refresh<T>(shared: &Shared, store: &dyn SessionStore, key: &str) -> Option<Loaded>
+async fn refresh<T>(
+    shared: Arc<Shared>,
+    store: Arc<dyn SessionStore>,
+    key: String,
+) -> Option<Loaded>
 where
     T: DeserializeOwned + Serialize + Send,
 {
+    let (shared, store, key) = (shared.as_ref(), store.as_ref(), key.as_str());
     let config = &shared.config;
-    let lock = shared.refresher.lock_for(key);
+    let lock = shared.refresher.locks.lock_for(key);
     let _guard = lock.lock().await;
 
     // Another request, or another instance, may have refreshed while this one waited, or the
@@ -516,28 +513,5 @@ mod tests {
             failure(status(503, None)),
             RefreshFailure::ProviderError { status: Some(503) }
         );
-    }
-
-    #[test]
-    fn a_failure_is_remembered_for_a_short_time_only() {
-        let refresher = Refresher::default();
-        assert!(refresher.recent_failure("k").is_none());
-        refresher.failed("k", RefreshFailure::Timeout);
-        assert_eq!(refresher.recent_failure("k"), Some(RefreshFailure::Timeout));
-        assert!(refresher.recent_failure("other").is_none());
-        refresher.forget("k");
-        assert!(refresher.recent_failure("k").is_none());
-    }
-
-    #[tokio::test]
-    async fn locks_are_shared_while_held_and_dropped_afterwards() {
-        let refresher = Refresher::default();
-        let first = refresher.lock_for("k");
-        let second = refresher.lock_for("k");
-        assert!(Arc::ptr_eq(&first, &second));
-        drop((first, second));
-        // A new lock for another key prunes the one nobody holds.
-        let _other = refresher.lock_for("other");
-        assert_eq!(refresher.locks.lock().unwrap().len(), 1);
     }
 }

@@ -11,7 +11,12 @@ network call to the provider in the normal case:
 The cache keys are typed, so the different kinds cannot be mixed up. The lifetimes are set on the
 host: `jwks_cache_ttl`, `config_cache_ttl` and `jwks_refresh_cooldown`, and on the bearer part
 `token_cache_max_ttl`, see [Bearer token validation](bearer-tokens.md). One cache is shared by all
-the hosts of an `OidcAuth`, and its keys keep the providers and audiences apart.
+the hosts of an `OidcAuth`, and its keys keep the providers and audiences apart. It holds the claims
+as the token has them, so layers with different claims types can use it.
+
+Requests that need a signing key which is not cached wait for one download of the keys. A key that
+the provider does not publish gets `401`, and there is at most one download per
+`jwks_refresh_cooldown`. While the provider's keys cannot be downloaded, such requests get `500`.
 
 ## Redis and Valkey
 

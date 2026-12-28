@@ -11,6 +11,9 @@ pub mod memory;
 
 pub use memory::InMemoryCache;
 
+/// The start of the key of a validated token.
+pub(crate) const TOKEN_KEY_PREFIX: &str = "token:";
+
 /// The future that the methods of [`Cache`] return.
 ///
 /// It is boxed so that a cache can be used as `Arc<dyn Cache>`.
@@ -104,7 +107,7 @@ impl TokenCacheKey {
     pub fn from_token(token: &str) -> Self {
         let mut hasher = Sha256::new();
         hash_field(&mut hasher, token);
-        Self(format!("token:{}", to_hex(&hasher.finalize())))
+        Self(format!("{TOKEN_KEY_PREFIX}{}", to_hex(&hasher.finalize())))
     }
 
     /// Creates a cache key from a token and validation context.
@@ -114,11 +117,13 @@ impl TokenCacheKey {
     #[must_use]
     pub fn from_token_with_context(
         token: &str,
+        jwks_uri: &str,
         issuer: Option<&str>,
         audience: Option<&[String]>,
     ) -> Self {
         let mut hasher = Sha256::new();
         hash_field(&mut hasher, token);
+        hash_field(&mut hasher, jwks_uri);
         match issuer {
             Some(issuer) => {
                 hasher.update([1_u8]);
@@ -136,7 +141,7 @@ impl TokenCacheKey {
             }
             None => hasher.update([0_u8]),
         }
-        Self(format!("token:{}", to_hex(&hasher.finalize())))
+        Self(format!("{TOKEN_KEY_PREFIX}{}", to_hex(&hasher.finalize())))
     }
 
     /// Returns the cache key as a string.
@@ -216,10 +221,12 @@ mod tests {
 
     #[test]
     fn context_key_separates_issuers() {
-        let a = TokenCacheKey::from_token_with_context("t", Some("https://a"), None);
-        let b = TokenCacheKey::from_token_with_context("t", Some("https://b"), None);
-        let none = TokenCacheKey::from_token_with_context("t", None, None);
-        let empty = TokenCacheKey::from_token_with_context("t", Some(""), None);
+        let a =
+            TokenCacheKey::from_token_with_context("t", "https://jwks", Some("https://a"), None);
+        let b =
+            TokenCacheKey::from_token_with_context("t", "https://jwks", Some("https://b"), None);
+        let none = TokenCacheKey::from_token_with_context("t", "https://jwks", None, None);
+        let empty = TokenCacheKey::from_token_with_context("t", "https://jwks", Some(""), None);
         assert_ne!(a, b);
         assert_ne!(none, empty);
     }
@@ -228,22 +235,29 @@ mod tests {
     fn context_key_has_unambiguous_audience_boundaries() {
         let ab_c = audience(&["ab", "c"]);
         let a_bc = audience(&["a", "bc"]);
-        let a = TokenCacheKey::from_token_with_context("t", None, Some(&ab_c));
-        let b = TokenCacheKey::from_token_with_context("t", None, Some(&a_bc));
+        let a = TokenCacheKey::from_token_with_context("t", "https://jwks", None, Some(&ab_c));
+        let b = TokenCacheKey::from_token_with_context("t", "https://jwks", None, Some(&a_bc));
         assert_ne!(a, b);
     }
 
     #[test]
     fn context_key_separates_absent_and_empty_audience() {
-        let none = TokenCacheKey::from_token_with_context("t", None, None);
-        let empty = TokenCacheKey::from_token_with_context("t", None, Some(&[]));
+        let none = TokenCacheKey::from_token_with_context("t", "https://jwks", None, None);
+        let empty = TokenCacheKey::from_token_with_context("t", "https://jwks", None, Some(&[]));
         assert_ne!(none, empty);
     }
 
     #[test]
     fn context_key_separates_token_from_issuer() {
-        let a = TokenCacheKey::from_token_with_context("ab", Some("c"), None);
-        let b = TokenCacheKey::from_token_with_context("a", Some("bc"), None);
+        let a = TokenCacheKey::from_token_with_context("ab", "https://jwks", Some("c"), None);
+        let b = TokenCacheKey::from_token_with_context("a", "https://jwks", Some("bc"), None);
+        assert_ne!(a, b);
+    }
+
+    #[test]
+    fn the_token_key_depends_on_the_jwks_uri() {
+        let a = TokenCacheKey::from_token_with_context("t", "https://a/jwks", None, None);
+        let b = TokenCacheKey::from_token_with_context("t", "https://b/jwks", None, None);
         assert_ne!(a, b);
     }
 }

@@ -78,6 +78,13 @@ impl<S: Clone, T> Clone for BearerService<S, T> {
     }
 }
 
+/// Takes the service that `poll_ready` made ready and leaves a clone behind. The clone is not
+/// ready, so it must not be called before it was polled itself.
+pub(super) fn take_ready<S: Clone>(inner: &mut S) -> S {
+    let clone = inner.clone();
+    std::mem::replace(inner, clone)
+}
+
 impl<S, T> Service<Request> for BearerService<S, T>
 where
     S: Service<Request, Response = Response> + Send + Clone + 'static,
@@ -97,17 +104,16 @@ where
     }
 
     fn call(&mut self, req: Request) -> Self::Future {
-        let inner = self.inner.clone();
         match self.layer.hosts.dispatch(&req) {
             Dispatch::Host(settings) => Box::pin(authenticate::<S, SharedSettings, T>(
-                inner,
+                take_ready(&mut self.inner),
                 req,
                 Arc::clone(&self.layer.cache),
                 settings.clone(),
             )),
             // A health probe for an unknown host: no claims, and only the paths that were listed.
             Dispatch::Open => {
-                let mut inner = inner;
+                let mut inner = take_ready(&mut self.inner);
                 Box::pin(async move { inner.call(req).await })
             }
             Dispatch::Refused => Box::pin(async { Ok(unknown_host_response()) }),

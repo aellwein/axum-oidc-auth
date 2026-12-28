@@ -4,8 +4,20 @@ All notable changes to axum-oidc-auth are listed here, newest first. The format 
 
 ## Unreleased
 
+### Changed
+
+- `tokio` (only its `sync` feature) and `tracing` are now dependencies also without the `sessions` feature.
+- The pages of a failed login no longer say why in detail: the reason can name internal addresses of the provider or show what a token contains. It is logged as a warning instead.
+- A request that fails on the server side (configuration, keys, cache) is logged as an error. Before, only the generic `500` showed it.
+
 ### Fixed
 
+- Layers with different claims types that share a cache no longer see each other's claims. The cache holds the claims as the token has them, so a field that one type lacks is no longer lost for another. The key of a validated token now also contains the JWKS URI.
+- `BearerLayer` and `LoginLayer` call the inner service that `poll_ready` made ready. Before, a service such as `ConcurrencyLimit` inside them panicked.
+- Requests that arrive while the signing keys are downloaded wait for the download instead of getting `401`. If the download fails, they get `500`, not `401 invalid_token`.
+- A token whose `exp` is not a whole number is no longer cached past its expiry.
+- A refresh is finished when the client of the request goes away. Before, a rotated refresh token could be lost, which ended the session.
+- `InMemoryCache` gives validated tokens their own room, so many of them no longer push out the configuration, the keys and the cooldown.
 - `store-conformance`: the expiry checks give their sessions 1 second instead of 150 milliseconds, so a slow database no longer fails them.
 
 ## 2.1.0 - 2026-12-26

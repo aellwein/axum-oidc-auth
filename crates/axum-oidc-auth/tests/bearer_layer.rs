@@ -572,3 +572,124 @@ async fn a_cached_result_is_not_reused_for_another_audience() {
         StatusCode::UNAUTHORIZED
     );
 }
+
+// ---- shared cache, concurrency and the tower contract -------------------------------------------
+
+/// Claims in which a missing field has a default, which a lossy cache entry would give.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Lenient {
+    sub: String,
+    #[serde(default)]
+    blocked: bool,
+}
+
+#[derive(Clone)]
+struct BlockedApp;
+
+impl Service<Request> for BlockedApp {
+    type Response = Response;
+    type Error = Infallible;
+    type Future = std::future::Ready<Result<Response, Infallible>>;
+
+    fn poll_ready(
+        &mut self,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Result<(), Infallible>> {
+        std::task::Poll::Ready(Ok(()))
+    }
+
+    fn call(&mut self, req: Request) -> Self::Future {
+        let blocked = req.extensions().get::<Lenient>().unwrap().blocked;
+        std::future::ready(Ok(blocked.to_string().into_response()))
+    }
+}
+
+#[tokio::test]
+async fn a_layer_with_another_claims_type_does_not_change_what_is_cached() {
+    let idp = Idp::start();
+    let auth = OidcAuth::builder()
+        .host(Config::new(&idp).host())
+        .build()
+        .unwrap();
+    let mut claims = idp.claims(CLIENT_ID);
+    claims["blocked"] = true.into();
+    let token = bearer(&idp.sign(&claims));
+
+    let mut first = auth.bearer_layer::<Claims>().unwrap().layer(App);
+    let response = call(&mut first, Some(&token)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let mut second = auth.bearer_layer::<Lenient>().unwrap().layer(BlockedApp);
+    assert_eq!(text(call(&mut second, Some(&token)).await).await, "true");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn requests_that_arrive_together_wait_for_one_download_of_the_keys() {
+    let idp = Idp::start();
+    let layer: BearerLayer<Claims> = Config::new(&idp).layer();
+    let token = bearer(&idp.sign(&idp.claims(CLIENT_ID)));
+
+    let tasks: Vec<_> = (0..20)
+        .map(|_| {
+            let mut svc = layer.layer(App);
+            let token = token.clone();
+            tokio::spawn(async move { call(&mut svc, Some(&token)).await.status() })
+        })
+        .collect();
+    for task in tasks {
+        assert_eq!(task.await.unwrap(), StatusCode::OK);
+    }
+    assert_eq!(idp.requests_to("/jwks"), 1);
+}
+
+#[tokio::test]
+async fn the_inner_service_that_was_made_ready_is_the_one_that_is_called() {
+    let idp = Idp::start();
+    let layer: BearerLayer<Claims> = Config::new(&idp).layer();
+    // Panics if it is called without `poll_ready`.
+    let mut svc = layer.layer(tower::limit::ConcurrencyLimit::new(App, 1));
+    let token = bearer(&idp.sign(&idp.claims(CLIENT_ID)));
+
+    for _ in 0..2 {
+        std::future::poll_fn(|cx| Service::<Request>::poll_ready(&mut svc, cx))
+            .await
+            .unwrap();
+        let response = call(&mut svc, Some(&token)).await;
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+}
+
+#[tokio::test]
+async fn a_token_with_a_fractional_exp_is_not_cached_past_its_expiry() {
+    let idp = Idp::start();
+    let mut svc = service(Config::new(&idp));
+    let mut claims = idp.claims(CLIENT_ID);
+    // Two seconds before the end of the 60 seconds of clock skew that are allowed.
+    claims["exp"] = serde_json::json!((now() - 58) as f64 + 0.25);
+    let token = bearer(&idp.sign(&claims));
+
+    let response = call(&mut svc, Some(&token)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    let response = call(&mut svc, Some(&token)).await;
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn validated_tokens_do_not_push_the_keys_out_of_a_full_cache() {
+    let cache = InMemoryCache::new();
+    let ttl = Duration::from_secs(600);
+    for i in 0..10_001 {
+        cache.set(&format!("token:{i}"), String::new(), ttl).await;
+    }
+    assert!(
+        cache
+            .set_if_absent("jwks-refresh:x", String::new(), ttl)
+            .await
+    );
+    assert!(
+        !cache
+            .set_if_absent("jwks-refresh:x", String::new(), ttl)
+            .await
+    );
+}

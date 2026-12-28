@@ -219,6 +219,15 @@ pub(super) async fn discover(shared: &Shared) -> Result<OidcConfiguration, Strin
     Ok(doc)
 }
 
+/// Logs why a login failed and returns what the page says about it. The reason can name internal
+/// addresses of the provider or show what a token contains, so the visitor does not get it.
+fn logged(shown: &'static str, reason: impl std::fmt::Display) -> &'static str {
+    tracing::warn!(%reason, "{shown}");
+    shown
+}
+
+const UNAVAILABLE: &str = "The login provider is not available. Please try again.";
+
 // ---- reading the session -------------------------------------------------------------
 
 /// Reads the session from the request cookies. Returns `None` for a missing, altered or
@@ -242,12 +251,12 @@ pub(super) fn read_session<T: DeserializeOwned>(
 /// Reads the session of a request, from the store if the layer has one, else from the cookie.
 ///
 /// A stored session whose access token is about to expire is refreshed first.
-pub(super) async fn load_session<T: DeserializeOwned + Serialize + Send>(
-    shared: &Shared,
+pub(super) async fn load_session<T: DeserializeOwned + Serialize + Send + 'static>(
+    shared: &Arc<Shared>,
     headers: &HeaderMap,
 ) -> Option<Session<T>> {
     #[cfg(feature = "sessions")]
-    if let Some(store) = shared.config.session_store.as_deref() {
+    if let Some(store) = shared.config.session_store.as_ref() {
         return super::refresh::load(shared, store, headers).await;
     }
     read_session(&shared.config, headers)
@@ -294,7 +303,9 @@ pub(super) async fn start_login(shared: &Shared, query: Option<&str>) -> Respons
 
     let doc = match discover(shared).await {
         Ok(doc) => doc,
-        Err(message) => return failure(StatusCode::BAD_GATEWAY, &message, &[]),
+        Err(reason) => {
+            return failure(StatusCode::BAD_GATEWAY, logged(UNAVAILABLE, reason), &[]);
+        }
     };
     let Some(authorization_endpoint) = doc.authorization_endpoint.as_deref() else {
         return failure(
@@ -557,7 +568,7 @@ where
 
     let doc = match discover(shared).await {
         Ok(doc) => doc,
-        Err(message) => return fail(StatusCode::BAD_GATEWAY, &message),
+        Err(reason) => return fail(StatusCode::BAD_GATEWAY, logged(UNAVAILABLE, reason)),
     };
     let Some(token_endpoint) = doc.token_endpoint.as_deref() else {
         return fail(
@@ -594,7 +605,7 @@ where
 
     let issuer = match resolve_expected_issuer(config, &doc) {
         Ok(issuer) => issuer,
-        Err(e) => return fail(StatusCode::BAD_GATEWAY, &e.to_string()),
+        Err(e) => return fail(StatusCode::BAD_GATEWAY, logged(UNAVAILABLE, e)),
     };
     let audience = [config.client_id.clone()];
     let mut claims: serde_json::Value = match validate_and_cache_token(
@@ -611,7 +622,7 @@ where
         Err(e) => {
             return fail(
                 StatusCode::UNAUTHORIZED,
-                &format!("The ID token was refused: {e}"),
+                logged("The ID token was refused.", e),
             );
         }
     };
@@ -649,7 +660,10 @@ where
             ) => {
                 return fail(
                     StatusCode::BAD_GATEWAY,
-                    &format!("The login was refused: {reason}"),
+                    logged(
+                        "The login was refused: the user data could not be read.",
+                        reason,
+                    ),
                 );
             }
         }
@@ -670,7 +684,7 @@ where
         Err(e) => {
             return fail(
                 StatusCode::UNAUTHORIZED,
-                &format!("The ID token does not have the expected claims: {e}"),
+                logged("The ID token does not have the expected claims.", e),
             );
         }
     };
