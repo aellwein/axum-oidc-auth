@@ -9,30 +9,35 @@ authors = ["Andreas Diepenbrock", "Alex Ellwein"]
 repository = "https://github.com/aellwein/axum-oidc-auth"
 rust-version = "1.94.0"
 
-# Every dependency of the crates is declared here, pinned to an exact version, so that the crates
-# of the workspace use the same version of it. A crate takes it over with `name.workspace = true`
-# and adds its own features and `optional` where it needs them. Renovate updates the pins here.
+# Every dependency of the crates is declared here, so that the crates of the workspace use the same
+# version of it. A crate takes it over with `name.workspace = true` and adds its own features and
+# `optional` where it needs them.
+#
+# A version is the oldest one that is accepted, and so are newer ones that are compatible with it,
+# so that applications can update their dependencies without a new release of these crates.
+# The lockfile is not committed, so CI builds and tests the newest compatible versions. Renovate
+# changes a version here only when a release is not compatible with it.
 [workspace.dependencies]
-aws-lc-rs = "=1.20.0"
+aws-lc-rs = "1.20.0"
 # The crates of the workspace, which are released together under one version.
 axum-oidc-auth = { path = "crates/axum-oidc-auth", version = "=3.0.0" }
-axum-core = "=0.5.6"
-base64 = "=0.23.1"
-http = "=1.6.0"
-http-body-util = "=0.1.5"
-jsonwebtoken = { version = "=12.0.0", features = ["aws_lc_rs"] }
-redis = { version = "=1.8.6", default-features = false, features = ["tokio-comp", "connection-manager", "script"] }
-reqwest = { version = "=0.13.6", features = ["json"] }
-serde = { version = "=1.0.230", features = ["derive"] }
-serde_json = "=1.0.157"
-sha2 = "=0.11.3"
+axum-core = "0.5.6"
+base64 = "0.23.1"
+http = "1.6.0"
+http-body-util = "0.1.5"
+jsonwebtoken = { version = "12.0.0", features = ["aws_lc_rs"] }
+redis = { version = "1.8.6", default-features = false, features = ["tokio-comp", "connection-manager", "script"] }
+reqwest = { version = "0.13.6", features = ["json"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.3"
 # The application chooses the TLS feature.
-sqlx = { version = "=0.9.1", default-features = false, features = ["postgres", "runtime-tokio"] }
-thiserror = "=2.0.27"
+sqlx = { version = "0.9.1", default-features = false, features = ["postgres", "runtime-tokio"] }
+thiserror = "2.0.27"
 # The crates choose the features they need.
-tokio = "=1.55.1"
-tower = { version = "=0.5.3", features = ["futures-util"] }
-tracing = { version = "=0.1.45", default-features = false, features = ["std"] }
+tokio = "1.55.1"
+tower = { version = "0.5.3", features = ["futures-util"] }
+tracing = { version = "0.1.45", default-features = false, features = ["std"] }
 
 # The crates must not panic on input from the network or from a cookie. Tests may.
 [workspace.lints.clippy]
