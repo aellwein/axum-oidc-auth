@@ -2,6 +2,12 @@
 
 All notable changes to axum-oidc-auth-postgres are listed here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/). The crate is released together with axum-oidc-auth, under the same version.
 
+## 3.0.1 - 2026-12-29
+
+### Changed
+
+- Dependencies are no longer required in one exact version. A newer compatible release is accepted: one of the same major version, or for `0.x` crates of the same minor version. Before, an application could not update such a dependency, for example `reqwest`, without a new release of this crate. It still requires axum-oidc-auth in the same version.
+
 ## 3.0.0 - 2026-12-28
 
 ### Removed

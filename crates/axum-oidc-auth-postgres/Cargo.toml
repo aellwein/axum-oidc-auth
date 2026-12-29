@@ -1,6 +1,6 @@
 [package]
 name = "axum-oidc-auth-postgres"
-version = "3.0.0"
+version = "3.0.1"
 edition.workspace = true
 description = "A PostgreSQL session store for axum-oidc-auth"
 license.workspace = true
