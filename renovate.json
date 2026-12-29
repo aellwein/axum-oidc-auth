@@ -3,5 +3,12 @@
   "lockFileMaintenance": { "enabled": true },
   "extends": [
     "config:recommended"
+  ],
+  "packageRules": [
+    {
+      "description": "Libraries accept compatible releases, so only change a requirement for the others",
+      "matchManagers": ["cargo"],
+      "rangeStrategy": "replace"
+    }
   ]
 }
